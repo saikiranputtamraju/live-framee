@@ -510,7 +510,7 @@ export function ensureStateDefaults(candidate) {
   if (!Array.isArray(next.recentAlerts)) next.recentAlerts = [];
   if (!next.overlay.layers || typeof next.overlay.layers !== 'object') next.overlay.layers = {};
   if (typeof next.overlay.layers.banner !== 'boolean') next.overlay.layers.banner = false;
-  if (typeof next.overlay.layers.facecam !== 'boolean') next.overlay.layers.facecam = true;
+  if (typeof next.overlay.layers.facecam !== 'boolean') next.overlay.layers.facecam = false;
   if (typeof next.overlay.layers.topTeams !== 'boolean') next.overlay.layers.topTeams = false;
   if (typeof next.overlay.layers.spectateCard !== 'boolean') next.overlay.layers.spectateCard = false;
   const rawActiveScene = String(next.overlay.activeScene || '').toLowerCase();
@@ -1121,7 +1121,7 @@ export function createDefaultState() {
         clashSquad: false,
         headToHead: false,
         mapBadge: true,
-        facecam: true,
+        facecam: false,
         spectateCard: false,
       },
       facecam: createDefaultFacecam(),

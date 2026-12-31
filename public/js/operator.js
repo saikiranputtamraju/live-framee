@@ -373,7 +373,7 @@ function applyPreset(preset) {
   workState.overlay.activeScene = '';
   if (preset === 'hud') {
     workState.tournament.mode = 'BR';
-    l.topBar = true; l.sideBoard = true; l.facecam = true; l.killFeed = true; l.ticker = true; l.mapBadge = true;
+    l.topBar = true; l.sideBoard = true; l.killFeed = true; l.ticker = true; l.mapBadge = true;
   } else if (preset === 'standings') {
     l.standings = true; l.ticker = true;
   } else if (preset === 'booyah') {
@@ -1504,8 +1504,8 @@ function renderGraphicsPanel() {
             <button class="btn btn-sm" id="fc-reset-layout" type="button">Reset</button>
             <button class="btn btn-sm" id="fc-copy-gameplay" type="button">Copy Gameplay URL</button>
             <button class="btn btn-sm" id="fc-copy-facecam" type="button">Copy Facecam-Only URL</button>
-            <button class="btn btn-sm ${ov.layers.facecam ? 'btn-danger' : 'btn-live'}" id="fc-toggle" type="button">
-              ${ov.layers.facecam ? 'Hide Facecam' : 'Show Facecam'}
+            <button class="btn btn-sm ${ov.layers.facecam ? 'btn-danger' : 'btn-live'}" id="fc-toggle" type="button" title="Toggle Caster Cam ON/OFF (Shortcut: C)">
+              ${ov.layers.facecam ? 'Hide Facecam (C)' : 'Show Facecam (C)'}
             </button>
           </div>
         </div>
@@ -4800,7 +4800,6 @@ function renderBannersPanel() {
         ov.activeScene = '';
         ov.layers.topBar = true;
         ov.layers.sideBoard = true;
-        ov.layers.facecam = true;
         ov.layers.killFeed = true;
         ov.layers.ticker = true;
         ov.layers.mapBadge = true;
@@ -5537,7 +5536,15 @@ document.addEventListener('keydown', (e) => {
   else if (k === 't' && workState) { workState.overlay.activeScene = ''; workState.overlay.layers.topBar = !workState.overlay.layers.topBar; commitChange(); }
   else if (k === 'l' && workState) { workState.overlay.activeScene = ''; workState.overlay.layers.lowerThird = !workState.overlay.layers.lowerThird; commitChange(); }
   else if (k === 'm' && workState) { applyPreset('scene:mapview'); }
-  else if (k === 'c' && workState) { applyPreset('scene:caster'); }
+  else if (k === 'c' && workState) {
+    if (e.repeat) return;
+    workState.overlay.layers.facecam = !workState.overlay.layers.facecam;
+    if (workState.overlay.layers.facecam && workState.overlay.activeScene) {
+      workState.overlay.activeScene = '';
+    }
+    commitChange();
+    toast(workState.overlay.layers.facecam ? 'Caster Cam ON (C)' : 'Caster Cam OFF (C)', workState.overlay.layers.facecam ? 'ok' : 'info');
+  }
   else if (e.code === 'Space') { e.preventDefault(); toggleZoneTimer(); }
 });
 
