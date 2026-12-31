@@ -7,6 +7,8 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
+  TEAM_COLORS,
+  createTeam,
   createDefaultState,
   ensureStateDefaults,
   syncActiveThemeSnapshot,
@@ -776,6 +778,115 @@ app.post('/api/reset-match', (req, res) => {
   liveState.updatedAt = Date.now();
   saveStateImmediate(liveState);
   broadcast({ type: 'state', state: liveState, sourceId: 'reset-match', undoDepth: undoStack.length });
+  res.json({ ok: true, state: liveState });
+});
+
+app.post('/api/reset-teams', (req, res) => {
+  const mode = String(req.body?.mode || 'scores');
+  const clearHistory = req.body?.clearHistory !== false;
+  const targetTeamId = typeof req.body?.teamId === 'string' ? req.body.teamId : '';
+
+  if (!['scores', 'blank', 'demo', 'single'].includes(mode)) {
+    return res.status(400).json({ ok: false, error: 'Invalid reset mode' });
+  }
+
+  pushUndo(liveState);
+  const next = deepClone(liveState);
+
+  const resetMatchState = () => {
+    const firstMap = Array.isArray(next.tournament?.mapRotation) && next.tournament.mapRotation[0]
+      ? next.tournament.mapRotation[0]
+      : 'BERMUDA';
+    next.match.number = 1;
+    next.match.map = firstMap;
+    next.match.phase = 'PREMATCH';
+    next.match.zoneIndex = 0;
+    next.match.zoneLabel = 'DROP IN';
+    next.match.zoneStatus = 'SAFE';
+    next.match.zoneTimerSec = 90;
+    next.match.zoneRunning = false;
+    next.match.matchTimeSec = 0;
+    next.match.timerUpdatedAt = Date.now();
+    if (clearHistory) {
+      next.matchHistory = [];
+    }
+    if (next.overlay?.layers) {
+      next.overlay.layers.booyah = false;
+      next.overlay.layers.mvp = false;
+    }
+    next.recentAlerts = [];
+  };
+
+  const zeroTeamStats = (t, resetBonus = true) => {
+    t.placement = 0;
+    t.eliminatedAt = null;
+    t.booyah = false;
+    if (resetBonus) t.bonusPts = 0;
+    for (const p of (t.players || [])) {
+      p.status = 'alive';
+      p.kills = 0;
+      p.damage = 0;
+      p.knocks = 0;
+      p.headshots = 0;
+    }
+  };
+
+  if (mode === 'scores') {
+    for (const t of next.teams) {
+      zeroTeamStats(t, true);
+    }
+    resetMatchState();
+  } else if (mode === 'blank') {
+    const count = Math.max(12, next.teams.length || 12);
+    next.teams = Array.from({ length: count }, (_, idx) => {
+      const slot = idx + 1;
+      const existing = next.teams[idx];
+      const color = TEAM_COLORS[idx % TEAM_COLORS.length];
+      const fresh = createTeam(
+        slot,
+        `T${slot}`,
+        `TEAM ${slot}`,
+        color,
+        ['PLAYER 1', 'PLAYER 2', 'PLAYER 3', 'PLAYER 4'],
+        '',
+        '',
+      );
+      if (existing?.id) fresh.id = existing.id;
+      return fresh;
+    });
+    resetMatchState();
+  } else if (mode === 'demo') {
+    const demo = createDefaultState();
+    next.teams = demo.teams.map((t) => {
+      zeroTeamStats(t, true);
+      return t;
+    });
+    resetMatchState();
+  } else if (mode === 'single') {
+    const idx = next.teams.findIndex((t) => t.id === targetTeamId);
+    if (idx === -1) {
+      undoStack.pop();
+      return res.status(404).json({ ok: false, error: 'Team not found' });
+    }
+    const existing = next.teams[idx];
+    const slot = Number(existing.slot) || (idx + 1);
+    const fresh = createTeam(
+      slot,
+      `T${slot}`,
+      `TEAM ${slot}`,
+      TEAM_COLORS[(slot - 1) % TEAM_COLORS.length],
+      ['PLAYER 1', 'PLAYER 2', 'PLAYER 3', 'PLAYER 4'],
+      '',
+      '',
+    );
+    fresh.id = existing.id;
+    next.teams[idx] = fresh;
+  }
+
+  liveState = next;
+  liveState.updatedAt = Date.now();
+  saveStateImmediate(liveState);
+  broadcast({ type: 'state', state: liveState, sourceId: 'reset-teams', undoDepth: undoStack.length });
   res.json({ ok: true, state: liveState });
 });
 

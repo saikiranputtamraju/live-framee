@@ -43,6 +43,83 @@ let pendingDeleteThemeId = null;
 let pendingDeleteTimer = null;
 let pendingDeleteBannerId = null;
 let pendingDeleteBannerTimer = null;
+let pendingResetAction = null;
+let pendingResetTimer = null;
+
+function clearPendingReset() {
+  pendingResetAction = null;
+  if (pendingResetTimer) {
+    clearTimeout(pendingResetTimer);
+    pendingResetTimer = null;
+  }
+}
+
+function armPendingReset(key, rerenderFn, message) {
+  pendingResetAction = key;
+  if (pendingResetTimer) clearTimeout(pendingResetTimer);
+  pendingResetTimer = setTimeout(() => {
+    pendingResetAction = null;
+    pendingResetTimer = null;
+    rerenderFn();
+  }, 5000);
+  rerenderFn();
+  if (message) toast(message, 'info');
+}
+
+async function runTeamReset(mode, opts = {}) {
+  try {
+    const res = await fetch('/api/reset-teams', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode, ...opts }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      toast(data.error || 'Failed to reset teams', 'err');
+      return false;
+    }
+    clearPendingReset();
+    return true;
+  } catch {
+    toast('Failed to reach server for reset', 'err');
+    return false;
+  }
+}
+
+function advanceSpectateToNextAlive(fromTeamId = null, { onlyIfCurrent = false, forceEnable = false } = {}) {
+  if (!workState?.overlay || !Array.isArray(workState.teams) || !workState.teams.length) return null;
+  const ov = workState.overlay;
+  if (!ov.spectateCard) ov.spectateCard = {};
+  const spc = ov.spectateCard;
+  const curId = spc.teamId || workState.teams[0].id;
+  if (onlyIfCurrent) {
+    if (spc.autoNext === false) return null;
+    if (!fromTeamId || curId !== fromTeamId) return null;
+  }
+  const teams = workState.teams;
+  let startIdx = teams.findIndex((t) => t.id === (fromTeamId || curId));
+  if (startIdx === -1) startIdx = 0;
+  const isAlive = (t) => (t?.players || []).some((p) => p && p.status !== 'eliminated');
+  let nextTeam = null;
+  for (let step = 1; step <= teams.length; step++) {
+    const cand = teams[(startIdx + step) % teams.length];
+    if (cand.id === fromTeamId && onlyIfCurrent) continue;
+    if (isAlive(cand)) {
+      nextTeam = cand;
+      break;
+    }
+  }
+  if (!nextTeam) {
+    if (onlyIfCurrent && ov.layers?.spectateCard) {
+      ov.layers.spectateCard = false;
+      toast('All teams eliminated — Spectate Card hidden', 'info');
+    }
+    return null;
+  }
+  spc.teamId = nextTeam.id;
+  if (forceEnable) ov.layers.spectateCard = true;
+  return nextTeam;
+}
 
 function deepClone(x) {
   return JSON.parse(JSON.stringify(x));
@@ -383,6 +460,9 @@ function renderLivePanel() {
             </div>
           </div>
           <div class="tc-quick">
+            <button class="btn btn-sm ${workState.overlay.layers?.spectateCard && workState.overlay.spectateCard?.teamId === team.id ? 'btn-live' : ''}" data-spectate-team="${team.id}" type="button" style="padding:0 7px;" title="Show/hide this team's bottom-left spectate squad card">
+              ${workState.overlay.layers?.spectateCard && workState.overlay.spectateCard?.teamId === team.id ? 'ON' : 'Spec'}
+            </button>
             <button class="btn btn-sm btn-danger" data-wipe-team="${team.id}" type="button" title="Eliminate squad">Wipe</button>
             <button class="btn btn-sm btn-primary" data-booyah-team="${team.id}" type="button" title="Booyah winner">Win</button>
           </div>
@@ -461,6 +541,11 @@ function renderLivePanel() {
             return `<button class="btn btn-sm ${active ? 'btn-primary' : ''}" data-live-tt="${n}" type="button" style="height:24px;padding:0 8px;font-size:11px;">${n}T</button>`;
           }).join('')}
           <button class="btn btn-sm ${workState.overlay.layers?.topTeams ? 'btn-danger' : ''}" data-live-tt="off" type="button" style="height:24px;padding:0 8px;font-size:11px;">${workState.overlay.layers?.topTeams ? 'Off' : 'Auto'}</button>
+          <span style="font-size:10px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--ui-text-dim);margin-left:6px;">Spec:</span>
+          <button class="btn btn-sm ${workState.overlay.layers?.spectateCard ? 'btn-live' : ''}" id="lm-spec-toggle" type="button" style="height:24px;padding:0 8px;font-size:11px;" title="Turn bottom-left Spectated Team Squad Card ON or OFF">
+            ${workState.overlay.layers?.spectateCard ? `ON (${escapeHtml((workState.teams.find((x) => x.id === workState.overlay.spectateCard?.teamId) || workState.teams[0])?.tag || '')})` : 'OFF'}
+          </button>
+          <button class="btn btn-sm" id="lm-spec-next" type="button" style="height:24px;padding:0 7px;font-size:11px;" title="Switch Spectated Team Card to the next alive team">Next &rarr;</button>
         </div>
         <div class="zone-clock-box">
           <span id="op-zone-clock" class="zone-clock-val">${formatClock(currentZoneSecs(m))}</span>
@@ -564,6 +649,45 @@ function renderLivePanel() {
     });
   });
 
+  // Spectated Team Squad Card (Bottom-Left) ON/OFF & per-team quick switch
+  el.querySelector('#lm-spec-toggle')?.addEventListener('click', () => {
+    const ov = workState.overlay;
+    ov.layers.spectateCard = !ov.layers.spectateCard;
+    if (ov.layers.spectateCard && !ov.spectateCard?.teamId && workState.teams[0]) {
+      ov.spectateCard = { ...(ov.spectateCard || {}), teamId: workState.teams[0].id };
+    }
+    const tName = (workState.teams.find((x) => x.id === ov.spectateCard?.teamId) || workState.teams[0])?.tag || 'Team';
+    toast(ov.layers.spectateCard ? `Spectate Card ON (${tName})` : 'Spectate Card OFF', ov.layers.spectateCard ? 'ok' : 'info');
+    commitChange();
+  });
+  el.querySelector('#lm-spec-next')?.addEventListener('click', () => {
+    const nextTeam = advanceSpectateToNextAlive(null, { forceEnable: true });
+    if (nextTeam) {
+      toast(`Spectating ${nextTeam.tag} (next alive team)`, 'ok');
+      commitChange();
+    } else {
+      toast('No alive teams remaining', 'info');
+    }
+  });
+  el.querySelectorAll('[data-spectate-team]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tid = btn.dataset.spectateTeam;
+      const ov = workState.overlay;
+      if (!ov.spectateCard) ov.spectateCard = {};
+      const wasActiveSame = Boolean(ov.layers.spectateCard) && ov.spectateCard.teamId === tid;
+      if (wasActiveSame) {
+        ov.layers.spectateCard = false;
+        toast('Spectate Card OFF', 'info');
+      } else {
+        ov.spectateCard.teamId = tid;
+        ov.layers.spectateCard = true;
+        const tm = workState.teams.find((x) => x.id === tid);
+        toast(`Spectating ${tm?.tag || 'Team'} live (Bottom-Left)`, 'ok');
+      }
+      commitChange();
+    });
+  });
+
   // Placement dropdown
   el.querySelectorAll('[data-place-team]').forEach((sel) => {
     sel.addEventListener('change', () => {
@@ -584,6 +708,7 @@ function renderLivePanel() {
       if (!team.placement) team.placement = nextOpenPlacement();
       team.booyah = false;
       team.eliminatedAt = Date.now();
+      const autoSwitched = advanceSpectateToNextAlive(team.id, { onlyIfCurrent: true });
       commitChange();
       if (autoAlerts) {
         const stats = getMatchTeamStats(team, workState.tournament);
@@ -604,7 +729,7 @@ function renderLivePanel() {
           durationMs: 5200,
         });
       }
-      toast(`${team.tag} wiped (#${team.placement})`, 'info');
+      toast(autoSwitched ? `${team.tag} wiped (#${team.placement}) → Spec switched to ${autoSwitched.tag}` : `${team.tag} wiped (#${team.placement})`, 'info');
     });
   });
 
@@ -659,10 +784,14 @@ function renderLivePanel() {
       player.status = status;
 
       const aliveLeft = team.players.filter((p) => p.status !== 'eliminated').length;
-      if (aliveLeft === 0 && !team.placement) {
-        team.placement = nextOpenPlacement();
-        team.eliminatedAt = Date.now();
-        if (autoAlerts) {
+      if (aliveLeft === 0) {
+        if (!team.placement) {
+          team.placement = nextOpenPlacement();
+          team.eliminatedAt = Date.now();
+        }
+        const autoSwitched = advanceSpectateToNextAlive(team.id, { onlyIfCurrent: true });
+        if (autoSwitched) toast(`${team.tag} wiped → Spec switched to ${autoSwitched.tag}`, 'info');
+        if (autoAlerts && prev !== 'eliminated') {
           const stats = getMatchTeamStats(team, workState.tournament);
           sync.sendAlert({
             kind: 'wiped',
@@ -950,6 +1079,11 @@ function renderGraphicsPanel() {
     bannerEnabled: false, bannerPosition: 'below', bannerUrl: '', bannerText: '', bannerHeight: 46, bannerFit: 'contain', bannerBgColor: '#141022',
   });
   const fc = ov.facecam || (ov.facecam = { corner: 'bottom-left', size: 400, showNameTag: true, nameTag: 'PLAYER', nameTagSub: '', showFrame: false, frameStyle: 'corners', showGuideInPreview: true });
+  const spc = ov.spectateCard || (ov.spectateCard = {
+    teamId: workState.teams[0]?.id || 't1', positionMode: 'auto', posX: 28, posY: 740,
+    width: 344, scale: 1, colorMode: 'team', customColor: '#e67e22',
+    knockedColor: '#ff3b30', elimStyle: 'blank', showRole: true, showPhotos: false,
+  });
   const by = ov.booyah || (ov.booyah = { teamId: 't1', customTitle: 'BOOYAH!', customSubtitle: 'MATCH 3 WINNER', showTeam: true, bgUrl: '', dimOpacity: 0.48, blurPx: 18, replaySeq: 1 });
   const byShowTeam = by.showTeam !== false;
   const byDim = Number.isFinite(Number(by.dimOpacity)) ? Math.min(0.85, Math.max(0, Number(by.dimOpacity))) : 0.48;
@@ -1270,8 +1404,104 @@ function renderGraphicsPanel() {
 
       <div class="card" style="grid-column:span 2;">
         <div class="card-title">
-          <span>Gameplay Facecam Overlay (Transparent)</span>
+          <span>Spectated Team Squad Card (Bottom-Left Live View)</span>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-sm" id="spc-next-alive" type="button">Next Alive Team &rarr;</button>
+            <button class="btn btn-sm" id="spc-copy-url" type="button">Copy URL</button>
+            <button class="btn btn-sm" id="spc-reset" type="button">Reset</button>
+            <button class="btn btn-sm ${ov.layers.spectateCard ? 'btn-danger' : 'btn-live'}" id="spc-toggle" type="button">
+              ${ov.layers.spectateCard ? 'Hide Spectate Card' : 'Show Spectate Card'}
+            </button>
+          </div>
+        </div>
+        <div class="grid-4" style="margin-bottom:10px;align-items:end;">
+          <div class="field">
+            <label>Spectated Team</label>
+            <select class="select" id="spc-team">${teamOpts(spc.teamId)}</select>
+          </div>
+          <div class="field">
+            <label>Position Mode</label>
+            <select class="select" id="spc-pos-mode">
+              <option value="auto" ${spc.positionMode !== 'manual' ? 'selected' : ''}>Auto (Bottom Left)</option>
+              <option value="manual" ${spc.positionMode === 'manual' ? 'selected' : ''}>Manual (X / Y)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Eliminated Row Style</label>
+            <select class="select" id="spc-elim-style">
+              <option value="blank" ${spc.elimStyle !== 'dimmed' ? 'selected' : ''}>Blank Slot (Clean)</option>
+              <option value="dimmed" ${spc.elimStyle === 'dimmed' ? 'selected' : ''}>Dimmed Name (Crossed)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Header Color</label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <select class="select" id="spc-color-mode" style="flex:1;">
+                <option value="team" ${spc.colorMode !== 'custom' ? 'selected' : ''}>Team Color</option>
+                <option value="custom" ${spc.colorMode === 'custom' ? 'selected' : ''}>Custom Color</option>
+              </select>
+              <input type="color" id="spc-custom-color" value="${escapeHtml(spc.customColor || '#e67e22')}" ${spc.colorMode !== 'custom' ? 'disabled' : ''} style="width:34px;height:32px;padding:1px;border:1px solid var(--ui-border-strong);border-radius:4px;background:transparent;cursor:pointer;" />
+            </div>
+          </div>
+        </div>
+        <div class="grid-4" style="margin-bottom:10px;align-items:end;">
+          <div class="field">
+            <label>Width: <span id="spc-width-val">${spc.width || 344} px</span></label>
+            <input type="range" id="spc-width" min="260" max="580" step="4" value="${spc.width || 344}" />
+          </div>
+          <div class="field">
+            <label>Header Height: <span id="spc-head-h-val">${spc.headerHeight || 44} px</span></label>
+            <input type="range" id="spc-head-h" min="32" max="80" step="2" value="${spc.headerHeight || 44}" />
+          </div>
+          <div class="field">
+            <label>Player Row Height: <span id="spc-row-h-val">${spc.rowHeight || 36} px</span></label>
+            <input type="range" id="spc-row-h" min="26" max="68" step="2" value="${spc.rowHeight || 36}" />
+          </div>
+          <div class="field">
+            <label>Scale: <span id="spc-scale-val">${Math.round((Number(spc.scale) || 1) * 100)}%</span></label>
+            <input type="range" id="spc-scale" min="0.7" max="1.35" step="0.05" value="${spc.scale || 1}" />
+          </div>
+        </div>
+        <div class="grid-2" style="margin-bottom:10px;align-items:end;">
+          <div class="field">
+            <label>Manual X: <span id="spc-posx-val">${spc.posX ?? 28} px</span></label>
+            <input type="range" id="spc-posx" min="0" max="1640" step="2" value="${spc.posX ?? 28}" ${spc.positionMode !== 'manual' ? 'disabled' : ''} />
+          </div>
+          <div class="field">
+            <label>Manual Y: <span id="spc-posy-val">${spc.posY ?? 740} px</span></label>
+            <input type="range" id="spc-posy" min="0" max="940" step="2" value="${spc.posY ?? 740}" ${spc.positionMode !== 'manual' ? 'disabled' : ''} />
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--ui-border);background:var(--ff-bg-elevated);border-radius:8px;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span style="font-size:12px;font-weight:600;">Knocked Color:</span>
+            <input type="color" id="spc-knocked-color" value="${escapeHtml(spc.knockedColor || '#ff3b30')}" style="width:30px;height:26px;padding:1px;border:1px solid var(--ui-border-strong);border-radius:4px;background:transparent;cursor:pointer;" />
+            <button class="btn btn-sm" data-spc-knock="#ff3b30" type="button">Red</button>
+            <button class="btn btn-sm" data-spc-knock="#f59e0b" type="button">Amber</button>
+            <button class="btn btn-sm" data-spc-knock="#ec4899" type="button">Pink</button>
+            <button class="btn btn-sm" data-spc-knock="#00d4ff" type="button">Cyan</button>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer;">
+            <input type="checkbox" id="spc-auto-next" ${spc.autoNext !== false ? 'checked' : ''} /> Auto-Next on Wipe
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="spc-show-role" ${spc.showRole !== false ? 'checked' : ''} /> Alive Dot / Role
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="spc-show-photos" ${spc.showPhotos ? 'checked' : ''} /> Player Photos
+          </label>
+          <span style="font-size:11.5px;color:var(--ff-text-dim);margin-left:auto;">Live-linked to Teams &amp; Branding + Live Control.</span>
+        </div>
+      </div>
+
+      <div class="card" style="grid-column:span 2;">
+        <div class="card-title">
+          <span>Gameplay Facecam / Caster Cam (Free Move &amp; Resize)</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-sm" id="fc-free-btn" type="button" title="Switch to free manual X/Y placement">
+              ${fc.positionMode === 'manual' ? 'Manual Mode ✓' : 'Unlock Free Move'}
+            </button>
+            <button class="btn btn-sm" id="fc-reset-layout" type="button">Reset</button>
             <button class="btn btn-sm" id="fc-copy-gameplay" type="button">Copy Gameplay URL</button>
             <button class="btn btn-sm" id="fc-copy-facecam" type="button">Copy Facecam-Only URL</button>
             <button class="btn btn-sm ${ov.layers.facecam ? 'btn-danger' : 'btn-live'}" id="fc-toggle" type="button">
@@ -1281,8 +1511,15 @@ function renderGraphicsPanel() {
         </div>
         <div class="grid-4" style="margin-bottom:10px;">
           <div class="field">
-            <label>Corner Position</label>
-            <select class="select" id="fc-corner">
+            <label>Position Mode</label>
+            <select class="select" id="fc-pos-mode">
+              <option value="auto" ${fc.positionMode !== 'manual' ? 'selected' : ''}>Auto (Corner)</option>
+              <option value="manual" ${fc.positionMode === 'manual' ? 'selected' : ''}>Manual (Free X / Y)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Corner Preset (Auto)</label>
+            <select class="select" id="fc-corner" ${fc.positionMode === 'manual' ? 'disabled' : ''}>
               <option value="bottom-left" ${fc.corner === 'bottom-left' ? 'selected' : ''}>Bottom Left</option>
               <option value="bottom-right" ${fc.corner === 'bottom-right' ? 'selected' : ''}>Bottom Right</option>
               <option value="top-left" ${fc.corner === 'top-left' ? 'selected' : ''}>Top Left</option>
@@ -1298,15 +1535,6 @@ function renderGraphicsPanel() {
             </select>
           </div>
           <div class="field">
-            <label>Size: <span id="fc-size-val">${fc.size || 200} &times; ${fc.size || 200} px</span></label>
-            <div style="display:flex;gap:6px;align-items:center;">
-              <input type="range" id="fc-size" min="140" max="360" step="10" value="${fc.size || 200}" style="flex:1;" />
-              <button class="btn btn-sm" data-fc-size="160" type="button">160</button>
-              <button class="btn btn-sm" data-fc-size="200" type="button">200</button>
-              <button class="btn btn-sm" data-fc-size="260" type="button">260</button>
-            </div>
-          </div>
-          <div class="field">
             <label>Optional Light Frame</label>
             <div style="display:flex;gap:8px;align-items:center;">
               <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;white-space:nowrap;">
@@ -1317,6 +1545,39 @@ function renderGraphicsPanel() {
                 <option value="minimal" ${fc.frameStyle === 'minimal' ? 'selected' : ''}>Minimal Line</option>
               </select>
             </div>
+          </div>
+        </div>
+        <div class="grid-4" style="margin-bottom:10px;align-items:end;">
+          <div class="field">
+            <label>Width: <span id="fc-width-val">${fc.width || fc.size || 200} px</span></label>
+            <input type="range" id="fc-width" min="120" max="900" step="5" value="${fc.width || fc.size || 200}" />
+          </div>
+          <div class="field">
+            <label>Height: <span id="fc-height-val">${fc.height || fc.size || 200} px</span></label>
+            <input type="range" id="fc-height" min="120" max="760" step="5" value="${fc.height || fc.size || 200}" />
+          </div>
+          <div class="field">
+            <label>Corner Radius: <span id="fc-radius-val">${fc.radius ?? 10} px</span></label>
+            <input type="range" id="fc-radius" min="0" max="60" step="1" value="${fc.radius ?? 10}" />
+          </div>
+          <div class="field">
+            <label>Quick Shapes</label>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;">
+              <button class="btn btn-sm" data-fc-shape="320x180" type="button">16:9</button>
+              <button class="btn btn-sm" data-fc-shape="220x220" type="button">Square</button>
+              <button class="btn btn-sm" data-fc-shape="400x225" type="button">Wide</button>
+              <button class="btn btn-sm" data-fc-shape="240x340" type="button">Tall</button>
+            </div>
+          </div>
+        </div>
+        <div class="grid-2" style="margin-bottom:10px;align-items:end;">
+          <div class="field">
+            <label>Manual X (Left): <span id="fc-posx-val">${fc.posX ?? 32} px</span></label>
+            <input type="range" id="fc-posx" min="0" max="1800" step="2" value="${fc.posX ?? 32}" />
+          </div>
+          <div class="field">
+            <label>Manual Y (Top): <span id="fc-posy-val">${fc.posY ?? 822} px</span></label>
+            <input type="range" id="fc-posy" min="0" max="960" step="2" value="${fc.posY ?? 822}" />
           </div>
         </div>
         <div class="grid-3" style="align-items:end;margin-bottom:10px;">
@@ -1350,7 +1611,7 @@ function renderGraphicsPanel() {
           <span style="font-size:11.5px;color:var(--ff-text-dim);margin-left:auto;">Built-in AI removes the background behind the caster in real time (HUD, Desk, Map View, Points Table &amp; Slot List).</span>
         </div>
         <div style="margin-top:8px;font-size:11.5px;color:var(--ff-text-dim);">
-          Frameless by default so a background-removed webcam sits naturally over gameplay. Automatically clears the Top Bar, Side Board, Ticker, Alerts, and Lower Third.
+          Tip: You can <strong>drag the caster cam directly on the live preview</strong> to move it anywhere, and <strong>drag its bottom-right corner</strong> to resize Width &amp; Height freely (auto-switches to Manual mode).
         </div>
       </div>
 
@@ -1789,6 +2050,121 @@ function renderGraphicsPanel() {
     commitChange();
   });
 
+  // Spectated Team Squad Card (Bottom-Left)
+  el.querySelector('#spc-next-alive')?.addEventListener('click', () => {
+    const nextTeam = advanceSpectateToNextAlive(null, { forceEnable: true });
+    if (nextTeam) {
+      toast(`Spectating ${nextTeam.tag} (next alive team)`, 'ok');
+      commitChange();
+    } else {
+      toast('No alive teams remaining', 'info');
+    }
+  });
+  el.querySelector('#spc-copy-url')?.addEventListener('click', () => copyText(`${window.location.origin}/overlay?mode=spectate`));
+  el.querySelector('#spc-toggle')?.addEventListener('click', () => {
+    ov.layers.spectateCard = !ov.layers.spectateCard;
+    commitChange();
+  });
+  el.querySelector('#spc-reset')?.addEventListener('click', () => {
+    spc.autoNext = true;
+    spc.positionMode = 'auto';
+    spc.posX = 28;
+    spc.posY = 740;
+    spc.width = 344;
+    spc.headerHeight = 44;
+    spc.rowHeight = 36;
+    spc.scale = 1;
+    spc.colorMode = 'team';
+    spc.customColor = '#e67e22';
+    spc.knockedColor = '#ff3b30';
+    spc.elimStyle = 'blank';
+    spc.showRole = true;
+    spc.showPhotos = false;
+    commitChange();
+    toast('Spectate card reset to defaults', 'info');
+  });
+  el.querySelector('#spc-team')?.addEventListener('change', (e) => {
+    spc.teamId = e.target.value;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#spc-pos-mode')?.addEventListener('change', (e) => {
+    spc.positionMode = e.target.value === 'manual' ? 'manual' : 'auto';
+    const isMan = spc.positionMode === 'manual';
+    const px = el.querySelector('#spc-posx');
+    const py = el.querySelector('#spc-posy');
+    if (px) px.disabled = !isMan;
+    if (py) py.disabled = !isMan;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#spc-elim-style')?.addEventListener('change', (e) => {
+    spc.elimStyle = e.target.value === 'dimmed' ? 'dimmed' : 'blank';
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#spc-color-mode')?.addEventListener('change', (e) => {
+    spc.colorMode = e.target.value === 'custom' ? 'custom' : 'team';
+    const cInp = el.querySelector('#spc-custom-color');
+    if (cInp) cInp.disabled = spc.colorMode !== 'custom';
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#spc-custom-color')?.addEventListener('input', (e) => {
+    spc.customColor = String(e.target.value || '#e67e22').toLowerCase();
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#spc-width')?.addEventListener('input', (e) => {
+    spc.width = Math.round(Math.min(580, Math.max(260, Number(e.target.value) || 344)));
+    el.querySelector('#spc-width-val').textContent = `${spc.width} px`;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#spc-head-h')?.addEventListener('input', (e) => {
+    spc.headerHeight = Math.round(Math.min(80, Math.max(32, Number(e.target.value) || 44)));
+    el.querySelector('#spc-head-h-val').textContent = `${spc.headerHeight} px`;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#spc-row-h')?.addEventListener('input', (e) => {
+    spc.rowHeight = Math.round(Math.min(68, Math.max(26, Number(e.target.value) || 36)));
+    el.querySelector('#spc-row-h-val').textContent = `${spc.rowHeight} px`;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#spc-scale')?.addEventListener('input', (e) => {
+    spc.scale = Math.round(Math.min(1.35, Math.max(0.7, Number(e.target.value) || 1)) * 100) / 100;
+    el.querySelector('#spc-scale-val').textContent = `${Math.round(spc.scale * 100)}%`;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#spc-posx')?.addEventListener('input', (e) => {
+    spc.posX = Math.round(Math.min(1640, Math.max(0, Number(e.target.value) || 0)));
+    el.querySelector('#spc-posx-val').textContent = `${spc.posX} px`;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#spc-posy')?.addEventListener('input', (e) => {
+    spc.posY = Math.round(Math.min(940, Math.max(0, Number(e.target.value) || 0)));
+    el.querySelector('#spc-posy-val').textContent = `${spc.posY} px`;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#spc-knocked-color')?.addEventListener('input', (e) => {
+    spc.knockedColor = String(e.target.value || '#ff3b30').toLowerCase();
+    commitChange({ reRender: false });
+  });
+  el.querySelectorAll('[data-spc-knock]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      spc.knockedColor = btn.dataset.spcKnock;
+      const inp = el.querySelector('#spc-knocked-color');
+      if (inp) inp.value = spc.knockedColor;
+      commitChange({ reRender: false });
+    });
+  });
+  el.querySelector('#spc-auto-next')?.addEventListener('change', (e) => {
+    spc.autoNext = e.target.checked;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#spc-show-role')?.addEventListener('change', (e) => {
+    spc.showRole = e.target.checked;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#spc-show-photos')?.addEventListener('change', (e) => {
+    spc.showPhotos = e.target.checked;
+    commitChange({ reRender: false });
+  });
+
   // Gameplay Facecam Overlay
   el.querySelector('#fc-copy-gameplay').addEventListener('click', () => copyText(`${window.location.origin}/overlay?mode=gameplay`));
   el.querySelector('#fc-copy-facecam').addEventListener('click', () => copyText(`${window.location.origin}/overlay?mode=facecam`));
@@ -1796,26 +2172,95 @@ function renderGraphicsPanel() {
     ov.layers.facecam = !ov.layers.facecam;
     commitChange();
   });
+  const syncFcModeUI = () => {
+    const isManual = fc.positionMode === 'manual';
+    const modeSel = el.querySelector('#fc-pos-mode');
+    if (modeSel) modeSel.value = isManual ? 'manual' : 'auto';
+    const cornerSel = el.querySelector('#fc-corner');
+    if (cornerSel) cornerSel.disabled = isManual;
+    const freeBtn = el.querySelector('#fc-free-btn');
+    if (freeBtn) freeBtn.textContent = isManual ? 'Manual Mode ✓' : 'Unlock Free Move';
+  };
+  el.querySelector('#fc-free-btn')?.addEventListener('click', () => {
+    fc.positionMode = fc.positionMode === 'manual' ? 'auto' : 'manual';
+    syncFcModeUI();
+    commitChange();
+  });
+  el.querySelector('#fc-reset-layout')?.addEventListener('click', () => {
+    fc.positionMode = 'auto';
+    fc.corner = 'bottom-left';
+    fc.width = 200;
+    fc.height = 200;
+    fc.size = 200;
+    fc.posX = 32;
+    fc.posY = 822;
+    fc.radius = 10;
+    commitChange();
+    toast('Caster cam reset to default layout', 'info');
+  });
+  el.querySelector('#fc-pos-mode')?.addEventListener('change', (e) => {
+    fc.positionMode = e.target.value === 'manual' ? 'manual' : 'auto';
+    syncFcModeUI();
+    commitChange({ reRender: false });
+  });
   el.querySelector('#fc-corner').addEventListener('change', (e) => {
     fc.corner = e.target.value;
+    fc.positionMode = 'auto';
+    syncFcModeUI();
     commitChange({ reRender: false });
   });
   el.querySelector('#fc-casters')?.addEventListener('change', (e) => {
     fc.casterMode = e.target.value;
     commitChange({ reRender: false });
   });
-  const applyFacecamSize = (val) => {
-    const clamped = Math.round(Math.min(360, Math.max(140, Number(val) || 200)));
-    fc.size = clamped;
-    const slider = el.querySelector('#fc-size');
-    if (slider) slider.value = String(clamped);
-    const lbl = el.querySelector('#fc-size-val');
-    if (lbl) lbl.innerHTML = `${clamped} &times; ${clamped} px`;
+  const applyFacecamDims = (w, h, r) => {
+    const nextW = Math.round(Math.min(900, Math.max(120, Number(w) || fc.width || 200)));
+    const nextH = Math.round(Math.min(760, Math.max(120, Number(h) || fc.height || 200)));
+    fc.width = nextW;
+    fc.size = nextW;
+    fc.height = nextH;
+    const wSl = el.querySelector('#fc-width');
+    const hSl = el.querySelector('#fc-height');
+    const wLbl = el.querySelector('#fc-width-val');
+    const hLbl = el.querySelector('#fc-height-val');
+    if (wSl) wSl.value = String(nextW);
+    if (hSl) hSl.value = String(nextH);
+    if (wLbl) wLbl.textContent = `${nextW} px`;
+    if (hLbl) hLbl.textContent = `${nextH} px`;
+    if (r !== undefined) {
+      const nextR = Math.round(Math.min(120, Math.max(0, Number(r) || 0)));
+      fc.radius = nextR;
+      const rSl = el.querySelector('#fc-radius');
+      const rLbl = el.querySelector('#fc-radius-val');
+      if (rSl) rSl.value = String(nextR);
+      if (rLbl) rLbl.textContent = `${nextR} px`;
+    }
     commitChange({ reRender: false });
   };
-  el.querySelector('#fc-size').addEventListener('input', (e) => applyFacecamSize(e.target.value));
-  el.querySelectorAll('[data-fc-size]').forEach((btn) => {
-    btn.addEventListener('click', () => applyFacecamSize(btn.dataset.fcSize));
+  el.querySelector('#fc-width')?.addEventListener('input', (e) => applyFacecamDims(e.target.value, fc.height || fc.size || 200));
+  el.querySelector('#fc-height')?.addEventListener('input', (e) => applyFacecamDims(fc.width || fc.size || 200, e.target.value));
+  el.querySelector('#fc-radius')?.addEventListener('input', (e) => applyFacecamDims(fc.width || fc.size || 200, fc.height || fc.size || 200, e.target.value));
+  el.querySelectorAll('[data-fc-shape]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [w, h] = String(btn.dataset.fcShape || '220x220').split('x').map(Number);
+      applyFacecamDims(w, h);
+    });
+  });
+  el.querySelector('#fc-posx')?.addEventListener('input', (e) => {
+    fc.positionMode = 'manual';
+    fc.posX = Math.round(Math.min(1800, Math.max(0, Number(e.target.value) || 0)));
+    const lbl = el.querySelector('#fc-posx-val');
+    if (lbl) lbl.textContent = `${fc.posX} px`;
+    syncFcModeUI();
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#fc-posy')?.addEventListener('input', (e) => {
+    fc.positionMode = 'manual';
+    fc.posY = Math.round(Math.min(960, Math.max(0, Number(e.target.value) || 0)));
+    const lbl = el.querySelector('#fc-posy-val');
+    if (lbl) lbl.textContent = `${fc.posY} px`;
+    syncFcModeUI();
+    commitChange({ reRender: false });
   });
   el.querySelector('#fc-frame-toggle').addEventListener('change', (e) => {
     fc.showFrame = e.target.checked;
@@ -2030,6 +2475,9 @@ function renderStandingsPanel() {
       <div class="card-title">
         <span>Overall Standings (${(workState.matchHistory || []).length} Completed Matches)</span>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn btn-sm ${pendingResetAction === 'st-scores' ? 'btn-danger' : ''}" id="st-reset-tournament-btn" type="button" title="Clear match history, bonus points & stats for a new tournament (keeps team names & logos)">
+            ${pendingResetAction === 'st-scores' ? 'Confirm Reset Scores?' : 'New Tournament Reset'}
+          </button>
           <button class="btn btn-sm" id="st-replay-btn" type="button" title="Replay 12→2 bottom-up reveal and champion shine">Replay Reveal</button>
           <button class="btn btn-sm ${workState.overlay.layers.standings ? 'btn-danger' : 'btn-primary'}" id="st-show-btn" type="button">
             ${workState.overlay.layers.standings ? 'Hide Standings on OBS' : 'Show Standings on OBS'}
@@ -2185,6 +2633,14 @@ function renderStandingsPanel() {
     </div>
   `;
 
+  el.querySelector('#st-reset-tournament-btn')?.addEventListener('click', async () => {
+    if (pendingResetAction !== 'st-scores') {
+      armPendingReset('st-scores', renderStandingsPanel, 'Click again within 5s to clear match history & reset scores to Match #1');
+      return;
+    }
+    const ok = await runTeamReset('scores', { clearHistory: true });
+    if (ok) toast('Tournament scores & history reset to Match #1 (teams kept). Use Undo to revert.', 'ok');
+  });
   el.querySelector('#st-replay-btn').addEventListener('click', () => {
     stCfg.replaySeq = (Number(stCfg.replaySeq) || 0) + 1;
     workState.overlay.layers.standings = true;
@@ -2308,10 +2764,38 @@ function renderTeamsPanel() {
 
     <div class="card">
       <div class="card-title">
+        <span>New Tournament Team Reset</span>
+        <span class="meta">Keeps all themes, banners, ticker, Top Bar &amp; green screen settings · Undo supported</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <button class="btn btn-sm ${pendingResetAction === 'tm-scores' ? 'btn-danger' : 'btn-primary'}" id="tm-reset-scores" type="button">
+          ${pendingResetAction === 'tm-scores' ? 'Confirm Reset Scores?' : 'Reset Scores & History'}
+        </button>
+        <button class="btn btn-sm btn-danger" id="tm-reset-blank" type="button">
+          ${pendingResetAction === 'tm-blank' ? 'Confirm Clear All 12?' : 'Clear All 12 Teams (Blank)'}
+        </button>
+        <button class="btn btn-sm ${pendingResetAction === 'tm-demo' ? 'btn-danger' : ''}" id="tm-reset-demo" type="button">
+          ${pendingResetAction === 'tm-demo' ? 'Confirm Demo Teams?' : 'Restore Default Demo Teams'}
+        </button>
+        ${pendingResetAction?.startsWith('tm-') ? `<button class="btn btn-sm" id="tm-reset-cancel" type="button">Cancel</button>` : ''}
+      </div>
+      <div style="margin-top:8px;font-size:11.5px;color:var(--ui-text-secondary);line-height:1.45;">
+        <strong>Reset Scores &amp; History:</strong> keeps team names/logos, clears Match History &amp; bonus points, resets to Match #1. &nbsp;
+        <strong>Clear All 12 Teams (Blank):</strong> wipes all names, logos, squad photos &amp; player IGNs to fresh <code>TEAM 1–12</code> slots for a brand new tournament.
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
         <span>Edit Squad Roster (12 Slots)</span>
-        <select class="select" id="tm-select" style="width:240px;">
-          ${workState.teams.map((tm) => `<option value="${tm.id}" ${tm.id === selectedTeam.id ? 'selected' : ''}>Slot ${tm.slot}: ${escapeHtml(tm.tag)} — ${escapeHtml(tm.name)}</option>`).join('')}
-        </select>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <select class="select" id="tm-select" style="width:240px;">
+            ${workState.teams.map((tm) => `<option value="${tm.id}" ${tm.id === selectedTeam.id ? 'selected' : ''}>Slot ${tm.slot}: ${escapeHtml(tm.tag)} — ${escapeHtml(tm.name)}</option>`).join('')}
+          </select>
+          <button class="btn btn-sm btn-danger" id="tm-reset-slot" type="button" title="Reset only this selected team slot to blank">
+            ${pendingResetAction === 'tm-single' ? 'Confirm?' : 'Reset Slot'}
+          </button>
+        </div>
       </div>
       <div class="grid-4" style="margin-bottom:12px;">
         <div class="field"><label>Tag (max 4)</label><input class="input" id="tm-tag" value="${escapeHtml(selectedTeam.tag)}" /></div>
@@ -2395,7 +2879,45 @@ function renderTeamsPanel() {
     });
   });
 
+  el.querySelector('#tm-reset-scores')?.addEventListener('click', async () => {
+    if (pendingResetAction !== 'tm-scores') {
+      armPendingReset('tm-scores', renderTeamsPanel, 'Click again within 5s to reset scores, bonus pts & match history to Match #1');
+      return;
+    }
+    const ok = await runTeamReset('scores', { clearHistory: true });
+    if (ok) toast('Scores & match history reset to Match #1 (teams kept).', 'ok');
+  });
+  el.querySelector('#tm-reset-blank')?.addEventListener('click', async () => {
+    if (pendingResetAction !== 'tm-blank') {
+      armPendingReset('tm-blank', renderTeamsPanel, 'Click again within 5s to clear all 12 teams to blank slots & Match #1');
+      return;
+    }
+    const ok = await runTeamReset('blank', { clearHistory: true });
+    if (ok) toast('All 12 team slots cleared to blank for your new tournament!', 'ok');
+  });
+  el.querySelector('#tm-reset-demo')?.addEventListener('click', async () => {
+    if (pendingResetAction !== 'tm-demo') {
+      armPendingReset('tm-demo', renderTeamsPanel, 'Click again within 5s to restore default demo teams (overlay settings kept)');
+      return;
+    }
+    const ok = await runTeamReset('demo', { clearHistory: true });
+    if (ok) toast('Default demo teams restored (overlay & themes kept).', 'ok');
+  });
+  el.querySelector('#tm-reset-cancel')?.addEventListener('click', () => {
+    clearPendingReset();
+    renderTeamsPanel();
+  });
+  el.querySelector('#tm-reset-slot')?.addEventListener('click', async () => {
+    if (pendingResetAction !== 'tm-single') {
+      armPendingReset('tm-single', renderTeamsPanel, `Click again within 5s to reset Slot ${selectedTeam.slot} (${selectedTeam.tag})`);
+      return;
+    }
+    const ok = await runTeamReset('single', { teamId: selectedTeam.id });
+    if (ok) toast(`Slot ${selectedTeam.slot} reset to blank.`, 'ok');
+  });
+
   el.querySelector('#tm-select').addEventListener('change', (e) => {
+    clearPendingReset();
     selectedTeamEditId = e.target.value;
     renderTeamsPanel();
   });
@@ -2626,7 +3148,15 @@ function renderObsPanel() {
           Import Tournament JSON
           <input type="file" id="import-json" accept="application/json" style="display:none;" />
         </label>
-        <button class="btn btn-danger" id="reset-all-btn" type="button" style="margin-left:auto;">Reset Everything to Demo</button>
+        <button class="btn ${pendingResetAction === 'obs-scores' ? 'btn-danger' : ''}" id="obs-reset-scores-btn" type="button">
+          ${pendingResetAction === 'obs-scores' ? 'Confirm Reset Scores?' : 'Reset Scores (Keep Teams)'}
+        </button>
+        <button class="btn btn-danger" id="obs-reset-blank-btn" type="button">
+          ${pendingResetAction === 'obs-blank' ? 'Confirm Clear Teams?' : 'Clear All 12 Teams'}
+        </button>
+        <button class="btn btn-danger" id="reset-all-btn" type="button" style="margin-left:auto;">
+          ${pendingResetAction === 'obs-all' ? 'Confirm Full Demo Reset?' : 'Reset Everything to Demo'}
+        </button>
       </div>
     </div>
   `;
@@ -2683,8 +3213,30 @@ function renderObsPanel() {
     }
   });
 
+  el.querySelector('#obs-reset-scores-btn')?.addEventListener('click', async () => {
+    if (pendingResetAction !== 'obs-scores') {
+      armPendingReset('obs-scores', renderObsPanel, 'Click again within 5s to reset scores & match history to Match #1');
+      return;
+    }
+    const ok = await runTeamReset('scores', { clearHistory: true });
+    if (ok) toast('Scores & match history reset to Match #1 (teams & overlays kept).', 'ok');
+  });
+
+  el.querySelector('#obs-reset-blank-btn')?.addEventListener('click', async () => {
+    if (pendingResetAction !== 'obs-blank') {
+      armPendingReset('obs-blank', renderObsPanel, 'Click again within 5s to clear all 12 teams to blank slots');
+      return;
+    }
+    const ok = await runTeamReset('blank', { clearHistory: true });
+    if (ok) toast('All 12 team slots cleared to blank (overlays & themes kept).', 'ok');
+  });
+
   el.querySelector('#reset-all-btn').addEventListener('click', async () => {
-    if (!confirm('Reset ALL teams, match history, and settings back to the default Free Fire demo tournament?')) return;
+    if (pendingResetAction !== 'obs-all') {
+      armPendingReset('obs-all', renderObsPanel, 'Click again within 5s to reset EVERYTHING (including themes & overlays) to demo');
+      return;
+    }
+    clearPendingReset();
     await fetch('/api/reset-all', { method: 'POST' });
     toast('Studio reset to default tournament data', 'info');
   });
@@ -5102,7 +5654,7 @@ sync.on('state', ({ state, sourceId }) => {
     return;
   }
   // Don't clobber operator's unsaved draft when in STAGED mode (except init/undo/archive/reset)
-  const forceReplace = ['init', 'undo', 'archive', 'reset-match', 'reset-all', 'import'].includes(sourceId);
+  const forceReplace = ['init', 'undo', 'archive', 'reset-match', 'reset-teams', 'reset-all', 'import'].includes(sourceId);
   if (!workState || syncMode === 'live' || !isDirty || forceReplace) {
     workState = deepClone(normalized);
     if (forceReplace) isDirty = false;
@@ -5125,3 +5677,41 @@ obs.on('recordState', (r) => { obsRecording = r; if (activeTab === 'obs') render
 
 // Fetch LAN URLs for OBS tab
 fetch('/api/health').then((r) => r.json()).then((d) => { healthInfo = d; }).catch(() => {});
+
+// Receive live drag/resize updates for the Caster Cam (Gameplay Facecam) from the same-origin preview iframe
+window.addEventListener('message', (ev) => {
+  if (ev.origin !== window.location.origin) return;
+  const msg = ev.data;
+  if (!msg || typeof msg !== 'object' || msg.type !== 'facecam_update' || !msg.patch || !workState?.overlay) return;
+  if (!workState.overlay.facecam) workState.overlay.facecam = {};
+  const fc = workState.overlay.facecam;
+  const p = msg.patch;
+  if (p.positionMode === 'manual') fc.positionMode = 'manual';
+  if (Number.isFinite(Number(p.posX))) fc.posX = Math.round(Math.min(1800, Math.max(0, Number(p.posX))));
+  if (Number.isFinite(Number(p.posY))) fc.posY = Math.round(Math.min(960, Math.max(0, Number(p.posY))));
+  if (Number.isFinite(Number(p.width))) {
+    fc.width = Math.round(Math.min(900, Math.max(120, Number(p.width))));
+    fc.size = fc.width;
+  }
+  if (Number.isFinite(Number(p.height))) {
+    fc.height = Math.round(Math.min(760, Math.max(120, Number(p.height))));
+  }
+  const setText = (id, txt) => { const n = document.getElementById(id); if (n) n.textContent = txt; };
+  const setVal = (id, val) => { const n = document.getElementById(id); if (n) n.value = String(val); };
+  setVal('fc-pos-mode', fc.positionMode);
+  const cornerSel = document.getElementById('fc-corner');
+  if (cornerSel) cornerSel.disabled = fc.positionMode === 'manual';
+  const freeBtn = document.getElementById('fc-free-btn');
+  if (freeBtn) freeBtn.textContent = fc.positionMode === 'manual' ? 'Manual Mode ✓' : 'Unlock Free Move';
+  setVal('fc-posx', fc.posX);
+  setText('fc-posx-val', `${fc.posX} px`);
+  setVal('fc-posy', fc.posY);
+  setText('fc-posy-val', `${fc.posY} px`);
+  setVal('fc-width', fc.width);
+  setText('fc-width-val', `${fc.width} px`);
+  setVal('fc-height', fc.height);
+  setText('fc-height-val', `${fc.height} px`);
+  if (msg.commit) {
+    commitChange({ reRender: false });
+  }
+});

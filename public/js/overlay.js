@@ -60,6 +60,7 @@ const el = {
   sideBoard: document.getElementById('layer-sideboard'),
   topTeams: document.getElementById('layer-topteams'),
   facecam: document.getElementById('layer-facecam'),
+  spectate: document.getElementById('layer-spectate'),
   clashSquad: document.getElementById('layer-clashsquad'),
   h2h: document.getElementById('layer-h2h'),
   lowerThird: document.getElementById('layer-lowerthird'),
@@ -253,9 +254,10 @@ function shouldShowLayer(key, state) {
   if (SCENE_REGISTRY.has(MODE)) return false;
   const layers = state?.overlay?.layers || {};
   if (MODE === 'master') return Boolean(layers[key]);
-  if (MODE === 'hud') return ['topBar', 'sideBoard', 'killFeed', 'mapBadge', 'facecam'].includes(key) && Boolean(layers[key]);
-  if (MODE === 'gameplay') return ['topBar', 'sideBoard', 'killFeed', 'mapBadge', 'facecam', 'ticker'].includes(key) && Boolean(layers[key]);
+  if (MODE === 'hud') return ['topBar', 'sideBoard', 'killFeed', 'mapBadge', 'facecam', 'spectateCard'].includes(key) && Boolean(layers[key]);
+  if (MODE === 'gameplay') return ['topBar', 'sideBoard', 'killFeed', 'mapBadge', 'facecam', 'spectateCard', 'ticker'].includes(key) && Boolean(layers[key]);
   if (MODE === 'facecam') return key === 'facecam';
+  if (MODE === 'spectate') return key === 'spectateCard';
   if (MODE === 'topbar') return key === 'topBar';
   if (MODE === 'sideboard') return key === 'sideBoard';
   if (MODE === 'topteams') return key === 'topTeams';
@@ -776,18 +778,30 @@ function computeFacecamLayout(state) {
   const fc = ov.facecam || {};
   const validCorners = ['bottom-left', 'bottom-right', 'top-left', 'top-right'];
   const corner = validCorners.includes(fc.corner) ? fc.corner : 'bottom-left';
-  const size = Math.round(Math.min(360, Math.max(140, Number(fc.size) || 200)));
+  const positionMode = fc.positionMode === 'manual' ? 'manual' : 'auto';
+  const legacySize = Math.round(Math.min(900, Math.max(120, Number(fc.size) || 200)));
+  const width = Number.isFinite(Number(fc.width))
+    ? Math.round(Math.min(900, Math.max(120, Number(fc.width))))
+    : legacySize;
+  const baseHeight = Number.isFinite(Number(fc.height))
+    ? Math.round(Math.min(760, Math.max(120, Number(fc.height))))
+    : Math.min(760, legacySize);
+  const radius = Number.isFinite(Number(fc.radius))
+    ? Math.round(Math.min(120, Math.max(0, Number(fc.radius))))
+    : 10;
   const casterCount = resolveFacecamCasterCount(fc);
   const gap = 6;
-  const width = size;
-  const cellHeight = casterCount === 2 ? Math.round(size * 0.58) : size;
-  const height = casterCount === 2 ? (cellHeight * 2 + gap) : size;
+  const height = baseHeight;
+  const cellHeight = casterCount === 2
+    ? Math.max(54, Math.round((height - gap) / 2))
+    : height;
   const isLeft = corner.endsWith('-left');
   const isTop = corner.startsWith('top-');
 
   const isCsMaster = MODE === 'master' && state.tournament?.mode === 'CS' && Boolean(ov.layers?.clashSquad);
   const stripState = computeTopTeamsStripState(state);
   const topBarOn = shouldShowLayer('topBar', state) && !isCsMaster;
+  const tbLayout = getTopBarLayout(state);
   const sideBoardOn = shouldShowLayer('sideBoard', state) && !isCsMaster && !stripState.replaceSideBoard;
   const tickerOn = shouldShowLayer('ticker', state);
   const sbOnLeft = ov.sideBoardPosition === 'left';
@@ -797,24 +811,45 @@ function computeFacecamLayout(state) {
   const edgePadX = 32;
   const sameSideAsBoard = sideBoardOn && (isLeft === sbOnLeft);
   const padX = sameSideAsBoard ? edgePadX + sbWidth + 20 : edgePadX;
-  const topPad = topBarOn ? 114 : 28;
+  const topPad = (topBarOn && tbLayout.isNearTop) ? (tbLayout.bottom + 20) : 28;
   const tkH = Math.round(Math.min(96, Math.max(30, Number(ov.ticker?.height) || 44)));
   const bottomPad = tickerOn ? tkH + 14 : 28;
 
+  let left = isLeft ? padX : null;
+  let right = isLeft ? null : padX;
+  let top = isTop ? topPad : null;
+  let bottom = isTop ? null : bottomPad;
+
+  if (positionMode === 'manual') {
+    const rawX = Number.isFinite(Number(fc.posX)) ? Number(fc.posX) : 32;
+    const rawY = Number.isFinite(Number(fc.posY)) ? Number(fc.posY) : 822;
+    left = Math.round(Math.min(1920 - width, Math.max(0, rawX)));
+    top = Math.round(Math.min(1080 - height, Math.max(0, rawY)));
+    right = null;
+    bottom = null;
+  }
+
+  const effectiveLeft = left !== null ? left : (1920 - right - width);
+  const effectiveTop = top !== null ? top : (1080 - bottom - height);
+
   return {
+    positionMode,
     corner,
-    size,
+    size: width,
     width,
     height,
+    radius,
     cellHeight,
     gap,
     casterCount,
-    isLeft,
-    isTop,
-    left: isLeft ? padX : null,
-    right: isLeft ? null : padX,
-    top: isTop ? topPad : null,
-    bottom: isTop ? null : bottomPad,
+    isLeft: positionMode === 'manual' ? effectiveLeft < 960 : isLeft,
+    isTop: positionMode === 'manual' ? effectiveTop < 540 : isTop,
+    left,
+    right,
+    top,
+    bottom,
+    effectiveLeft,
+    effectiveTop,
     padX,
     topPad,
     bottomPad,
@@ -881,21 +916,23 @@ function positionAlertsBelowSideBoard(state) {
 function syncHudCoordination(state, fcVisible, layout) {
   positionAlertsBelowSideBoard(state);
 
-  // Keep Lower-Third clear of bottom-left facecam
+  const autoMode = layout.positionMode !== 'manual';
+
+  // Keep Lower-Third clear of bottom-left facecam (only in Auto mode)
   if (el.lowerThird) {
-    if (fcVisible && layout.corner === 'bottom-left') {
+    if (fcVisible && autoMode && layout.corner === 'bottom-left') {
       el.lowerThird.style.left = `${layout.padX + layout.width + 20}px`;
     } else {
       el.lowerThird.style.left = '';
     }
   }
 
-  // Keep Bottom-Right Match # & Map Name Badge clear of ticker and bottom-right facecam
+  // Keep Bottom-Right Match # & Map Name Badge clear of ticker and bottom-right facecam (only in Auto mode)
   if (el.mapBadge) {
     const tickerOn = shouldShowLayer('ticker', state);
     const tkH = Math.round(Math.min(96, Math.max(30, Number(state.overlay?.ticker?.height) || 44)));
     el.mapBadge.style.bottom = tickerOn ? `${tkH + 12}px` : '24px';
-    if (fcVisible && layout.corner === 'bottom-right') {
+    if (fcVisible && autoMode && layout.corner === 'bottom-right') {
       el.mapBadge.style.right = 'auto';
       el.mapBadge.style.left = `${layout.edgePadX}px`;
       el.mapBadge.classList.add('flipped-left');
@@ -905,6 +942,102 @@ function syncHudCoordination(state, fcVisible, layout) {
       el.mapBadge.classList.remove('flipped-left');
     }
   }
+}
+
+let fcDragState = null;
+
+function ensureFacecamPreviewDrag() {
+  if (!IS_PREVIEW || !el.facecam || el.facecam.dataset.dragBound === '1') return;
+  el.facecam.dataset.dragBound = '1';
+  el.facecam.classList.add('is-draggable');
+
+  const getStageScale = () => Math.max(0.05, Math.min(window.innerWidth / 1920, window.innerHeight / 1080));
+
+  const postFacecamPatch = (patch, commit = false) => {
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: 'facecam_update', patch, commit }, window.location.origin);
+      }
+    } catch { /* ignore cross-origin */ }
+  };
+
+  el.facecam.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (!currentState) return;
+    const isResize = Boolean(e.target.closest?.('.fc-resize-handle'));
+    const layout = computeFacecamLayout(currentState);
+    fcDragState = {
+      mode: isResize ? 'resize' : 'move',
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startLeft: layout.effectiveLeft,
+      startTop: layout.effectiveTop,
+      startWidth: layout.width,
+      startHeight: layout.height,
+      lastPatch: null,
+    };
+    el.facecam.classList.add('is-fc-dragging');
+    try { el.facecam.setPointerCapture(e.pointerId); } catch {}
+    e.preventDefault();
+    e.stopPropagation();
+  });
+
+  el.facecam.addEventListener('pointermove', (e) => {
+    if (!fcDragState || e.pointerId !== fcDragState.pointerId) return;
+    const scale = getStageScale();
+    const dx = (e.clientX - fcDragState.startClientX) / scale;
+    const dy = (e.clientY - fcDragState.startClientY) / scale;
+
+    if (fcDragState.mode === 'move') {
+      const nextX = Math.round(Math.min(1920 - fcDragState.startWidth, Math.max(0, fcDragState.startLeft + dx)));
+      const nextY = Math.round(Math.min(1080 - fcDragState.startHeight, Math.max(0, fcDragState.startTop + dy)));
+      el.facecam.style.left = `${nextX}px`;
+      el.facecam.style.top = `${nextY}px`;
+      el.facecam.style.right = 'auto';
+      el.facecam.style.bottom = 'auto';
+      fcDragState.lastPatch = { positionMode: 'manual', posX: nextX, posY: nextY };
+      postFacecamPatch(fcDragState.lastPatch, false);
+    } else {
+      const maxW = Math.min(900, 1920 - fcDragState.startLeft);
+      const maxH = Math.min(760, 1080 - fcDragState.startTop);
+      const nextW = Math.round(Math.min(maxW, Math.max(120, fcDragState.startWidth + dx)));
+      const nextH = Math.round(Math.min(maxH, Math.max(120, fcDragState.startHeight + dy)));
+      el.facecam.style.left = `${fcDragState.startLeft}px`;
+      el.facecam.style.top = `${fcDragState.startTop}px`;
+      el.facecam.style.right = 'auto';
+      el.facecam.style.bottom = 'auto';
+      el.facecam.style.width = `${nextW}px`;
+      el.facecam.style.height = `${nextH}px`;
+      fcDragState.lastPatch = {
+        positionMode: 'manual',
+        posX: Math.round(fcDragState.startLeft),
+        posY: Math.round(fcDragState.startTop),
+        width: nextW,
+        height: nextH,
+        size: nextW,
+      };
+      const guideLbl = el.facecam.querySelector('.fc-guide-label');
+      if (guideLbl) guideLbl.textContent = `CAM · ${nextW}×${nextH}`;
+      postFacecamPatch(fcDragState.lastPatch, false);
+    }
+  });
+
+  const finishDrag = (e) => {
+    if (!fcDragState || e.pointerId !== fcDragState.pointerId) return;
+    const finalPatch = fcDragState.lastPatch;
+    fcDragState = null;
+    el.facecam.classList.remove('is-fc-dragging');
+    try { el.facecam.releasePointerCapture(e.pointerId); } catch {}
+    if (finalPatch) {
+      if (currentState?.overlay?.facecam) {
+        Object.assign(currentState.overlay.facecam, finalPatch);
+      }
+      postFacecamPatch(finalPatch, true);
+    }
+  };
+  el.facecam.addEventListener('pointerup', finishDrag);
+  el.facecam.addEventListener('pointercancel', finishDrag);
 }
 
 function renderFacecam(state) {
@@ -923,6 +1056,8 @@ function renderFacecam(state) {
   setVisible(el.facecam, show);
   if (!show || !el.facecam) return;
 
+  ensureFacecamPreviewDrag();
+
   const fc = state.overlay?.facecam || {};
   const showFrame = Boolean(fc.showFrame);
   const frameStyle = fc.frameStyle === 'minimal' ? 'minimal' : 'corners';
@@ -936,18 +1071,23 @@ function renderFacecam(state) {
   const showPreviewGuide = IS_PREVIEW && !showFrame && fc.showGuideInPreview !== false;
 
   el.facecam.dataset.corner = layout.corner;
+  el.facecam.dataset.mode = layout.positionMode;
   el.facecam.dataset.casters = String(layout.casterCount);
-  el.facecam.style.width = `${layout.width}px`;
-  el.facecam.style.height = `${layout.height}px`;
-  el.facecam.style.left = layout.left !== null ? `${layout.left}px` : 'auto';
-  el.facecam.style.right = layout.right !== null ? `${layout.right}px` : 'auto';
-  el.facecam.style.top = layout.top !== null ? `${layout.top}px` : 'auto';
-  el.facecam.style.bottom = layout.bottom !== null ? `${layout.bottom}px` : 'auto';
+  el.facecam.style.setProperty('--fc-radius', `${layout.radius}px`);
+  if (!fcDragState) {
+    el.facecam.style.width = `${layout.width}px`;
+    el.facecam.style.height = `${layout.height}px`;
+    el.facecam.style.left = layout.left !== null ? `${layout.left}px` : 'auto';
+    el.facecam.style.right = layout.right !== null ? `${layout.right}px` : 'auto';
+    el.facecam.style.top = layout.top !== null ? `${layout.top}px` : 'auto';
+    el.facecam.style.bottom = layout.bottom !== null ? `${layout.bottom}px` : 'auto';
+  }
 
   const domSig = [
     layout.casterCount,
     layout.width,
     layout.height,
+    layout.radius,
     layout.isLeft ? 'L' : 'R',
     showFrame ? 1 : 0,
     frameStyle,
@@ -957,10 +1097,13 @@ function renderFacecam(state) {
     duoName1,
     duoName2,
     showPreviewGuide ? 1 : 0,
+    IS_PREVIEW ? 1 : 0,
   ].join('|');
 
   if (el.facecam.dataset.sig === domSig) return;
   el.facecam.dataset.sig = domSig;
+
+  const resizeHandleMarkup = IS_PREVIEW ? `<div class="fc-resize-handle" title="Drag to resize caster cam"></div>` : '';
 
   const frameMarkup = showFrame
     ? (frameStyle === 'minimal'
@@ -990,6 +1133,7 @@ function renderFacecam(state) {
           ${showNameTag ? `<div class="fc-nametag fc-nametag-compact align-${alignCls}"><span class="fc-nt-accent" aria-hidden="true"></span><div class="fc-nt-text"><div class="fc-nt-name">${escapeHtml(duoName2)}</div></div></div>` : ''}
         </div>
       </div>
+      ${resizeHandleMarkup}
     `;
   } else {
     const guideMarkup = showPreviewGuide
@@ -1015,9 +1159,156 @@ function renderFacecam(state) {
         ${frameMarkup}
         ${tagMarkup}
       </div>
+      ${resizeHandleMarkup}
     `;
   }
   rtcLive?.syncMounts?.();
+}
+
+function renderSpectateCard(state) {
+  if (!el.spectate) return;
+  const ov = state.overlay || {};
+  const isCsMaster = MODE === 'master' && state.tournament?.mode === 'CS' && Boolean(ov.layers?.clashSquad);
+  const fullscreenCovering = MODE === 'master' && (
+    ov.layers?.standings
+    || ov.layers?.booyah
+    || ov.layers?.mvp
+    || ov.layers?.brb
+    || ov.layers?.banner
+  );
+  const show = shouldShowLayer('spectateCard', state) && !isCsMaster && !fullscreenCovering;
+  setVisible(el.spectate, show);
+  if (!show) return;
+
+  const cfg = ov.spectateCard || {};
+  const teams = Array.isArray(state.teams) ? state.teams : [];
+  if (!teams.length) {
+    setVisible(el.spectate, false);
+    return;
+  }
+
+  const isTeamAlive = (t) => (t?.players || []).some((p) => p && p.status !== 'eliminated');
+  let teamIdx = teams.findIndex((t) => t.id === cfg.teamId);
+  if (teamIdx === -1) teamIdx = 0;
+  let team = teams[teamIdx];
+
+  const autoNext = cfg.autoNext !== false;
+  if (autoNext && !isTeamAlive(team)) {
+    let found = null;
+    for (let step = 1; step <= teams.length; step++) {
+      const cand = teams[(teamIdx + step) % teams.length];
+      if (isTeamAlive(cand)) {
+        found = cand;
+        break;
+      }
+    }
+    if (!found) {
+      setVisible(el.spectate, false);
+      return;
+    }
+    team = found;
+  }
+
+  const width = Math.round(Math.min(580, Math.max(260, Number(cfg.width) || 344)));
+  const headerHeight = Math.round(Math.min(80, Math.max(32, Number(cfg.headerHeight) || 44)));
+  const rowHeight = Math.round(Math.min(68, Math.max(26, Number(cfg.rowHeight) || 36)));
+  const scale = Math.min(1.35, Math.max(0.7, Number(cfg.scale) || 1));
+  const positionMode = cfg.positionMode === 'manual' ? 'manual' : 'auto';
+  const color = cfg.colorMode === 'custom'
+    ? (cfg.customColor || '#e67e22')
+    : (team.color || '#e67e22');
+  const knockedColor = cfg.knockedColor || '#ff3b30';
+  const elimStyle = cfg.elimStyle === 'dimmed' ? 'dimmed' : 'blank';
+  const showRole = cfg.showRole !== false;
+  const showPhotos = Boolean(cfg.showPhotos);
+
+  const tickerOn = shouldShowLayer('ticker', state);
+  const tkH = Math.round(Math.min(96, Math.max(30, Number(ov.ticker?.height) || 44)));
+  const sbOn = shouldShowLayer('sideBoard', state) && !computeTopTeamsStripState(state).replaceSideBoard && !isCsMaster;
+  const sbLeft = ov.sideBoardPosition === 'left';
+  const { sbScale, sbWidth: rawSbWidth } = getSideBoardMetrics(ov, teams.length || 12);
+  const autoLeft = (sbOn && sbLeft) ? (32 + Math.round(rawSbWidth * sbScale) + 20) : 28;
+  const autoBottom = tickerOn ? (tkH + 16) : 24;
+
+  el.spectate.classList.toggle('is-manual', positionMode === 'manual');
+  el.spectate.style.setProperty('--spc-w', `${width}px`);
+  el.spectate.style.setProperty('--spc-head-h', `${headerHeight}px`);
+  el.spectate.style.setProperty('--spc-row-h', `${rowHeight}px`);
+  el.spectate.style.setProperty('--spc-scale', `${scale}`);
+  el.spectate.style.setProperty('--spc-color', color);
+  el.spectate.style.setProperty('--spc-knocked', knockedColor);
+
+  if (positionMode === 'manual') {
+    const px = Math.round(Math.min(1640, Math.max(0, Number(cfg.posX) || 28)));
+    const py = Math.round(Math.min(940, Math.max(0, Number(cfg.posY) || 740)));
+    el.spectate.style.left = `${px}px`;
+    el.spectate.style.top = `${py}px`;
+    el.spectate.style.bottom = 'auto';
+    el.spectate.style.right = 'auto';
+  } else {
+    el.spectate.style.left = `${autoLeft}px`;
+    el.spectate.style.bottom = `${autoBottom}px`;
+    el.spectate.style.top = 'auto';
+    el.spectate.style.right = 'auto';
+  }
+
+  const totalElims = getTeamKills(team);
+  const safeLogo = sanitizeMediaUrl(team.logoUrl || '');
+  const logoHtml = safeLogo
+    ? `<img src="${escapeHtml(safeLogo)}" alt="${escapeHtml(team.tag || '')}" />`
+    : teamBadgeMarkup(team, 54);
+
+  const players = (team.players || []).slice(0, 4);
+  while (players.length < 4) {
+    players.push({ ign: '', role: '', status: 'eliminated', kills: 0, logoUrl: '' });
+  }
+
+  const rowsHtml = players.map((p, idx) => {
+    const status = p.status || 'alive';
+    const isKnocked = status === 'knocked';
+    const isElim = status === 'eliminated';
+    const rowCls = [
+      'spc-row',
+      isKnocked ? 'is-knocked' : '',
+      isElim ? `is-elim ${elimStyle === 'dimmed' ? 'is-dimmed' : 'is-blank'}` : '',
+    ].filter(Boolean).join(' ');
+
+    const pPhoto = showPhotos ? sanitizeMediaUrl(p.logoUrl || '') : '';
+    let statusHtml = '';
+    if (isKnocked) {
+      statusHtml = `<span class="spc-knock-badge">KNOCK</span>`;
+    } else if (!isElim && showRole) {
+      statusHtml = `<span class="spc-dot-alive" aria-hidden="true"></span>${p.role ? `<span class="spc-role-txt">${escapeHtml(p.role)}</span>` : ''}`;
+    }
+
+    return `
+      <div class="${rowCls}">
+        <div class="spc-num">${idx + 1}</div>
+        <div class="spc-player-main">
+          ${pPhoto ? `<img class="spc-photo" src="${escapeHtml(pPhoto)}" alt="" />` : ''}
+          <span class="spc-ign">${escapeHtml(p.ign || '')}</span>
+        </div>
+        <div class="spc-status">${statusHtml}</div>
+        <div class="spc-kills">${Number(p.kills) || 0}</div>
+      </div>
+    `;
+  }).join('');
+
+  el.spectate.innerHTML = `
+    <div class="spc-wrap">
+      <div class="spc-head-row">
+        <div class="spc-logo-box">${logoHtml}</div>
+        <div class="spc-header-bar">
+          <div class="spc-team-tag">${escapeHtml(team.tag || 'TEAM')}</div>
+          <div class="spc-elim-total">
+            <span class="spc-elim-lbl">Elim</span>
+            <span class="spc-elim-val">${totalElims}</span>
+          </div>
+        </div>
+      </div>
+      <div class="spc-rows">${rowsHtml}</div>
+    </div>
+  `;
 }
 
 function renderClashSquad(state) {
@@ -3329,6 +3620,7 @@ function renderAll(state) {
   renderTopTeamsStrip(normalized);
   renderSideBoard(normalized);
   renderFacecam(normalized);
+  renderSpectateCard(normalized);
   renderClashSquad(normalized);
   renderHeadToHead(normalized);
   renderLowerThird(normalized);

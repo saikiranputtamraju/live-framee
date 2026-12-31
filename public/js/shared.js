@@ -348,8 +348,14 @@ export function createDefaultMapViewScene() {
 
 export function createDefaultFacecam() {
   return {
+    positionMode: 'auto',  // 'auto' | 'manual'
     corner: 'bottom-left', // 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right'
-    size: 200,             // compact px on 1920x1080 canvas (140..360)
+    size: 200,             // legacy fallback px
+    width: 200,            // 120..900 px on 1920x1080 canvas
+    height: 200,           // 120..760 px on 1920x1080 canvas
+    posX: 32,              // 0..1800 px when positionMode === 'manual'
+    posY: 822,             // 0..960 px when positionMode === 'manual'
+    radius: 10,            // 0..120 px corner radius
     casterMode: 'auto',    // 'auto' | '1' | '2'
     showNameTag: true,
     nameTag: 'CASTER',
@@ -403,6 +409,26 @@ export function createDefaultElimBanner() {
     position: 'top-center', // 'top-center' | 'bottom-center'
     scale: 0.85,            // 0.55..1.25
     offsetY: 16,            // extra px gap from top bar / bottom ticker
+  };
+}
+
+export function createDefaultSpectateCard() {
+  return {
+    teamId: 't1',            // currently spectated team ID
+    autoNext: true,          // auto-switch to next alive team when current team is wiped
+    positionMode: 'auto',    // 'auto' (bottom-left above ticker) | 'manual'
+    posX: 28,                // 0..1640 px
+    posY: 740,               // 0..940 px
+    width: 344,              // 260..580 px
+    headerHeight: 44,        // 32..80 px
+    rowHeight: 36,           // 26..68 px
+    scale: 1,                // 0.7..1.35
+    colorMode: 'team',       // 'team' | 'custom'
+    customColor: '#e67e22',  // used when colorMode === 'custom'
+    knockedColor: '#ff3b30', // highlight color for knocked players
+    elimStyle: 'blank',      // 'blank' | 'dimmed'
+    showRole: true,          // show alive/knock status icon & badge
+    showPhotos: false,       // optional player portrait thumbnail
   };
 }
 
@@ -486,6 +512,7 @@ export function ensureStateDefaults(candidate) {
   if (typeof next.overlay.layers.banner !== 'boolean') next.overlay.layers.banner = false;
   if (typeof next.overlay.layers.facecam !== 'boolean') next.overlay.layers.facecam = true;
   if (typeof next.overlay.layers.topTeams !== 'boolean') next.overlay.layers.topTeams = false;
+  if (typeof next.overlay.layers.spectateCard !== 'boolean') next.overlay.layers.spectateCard = false;
   const rawActiveScene = String(next.overlay.activeScene || '').toLowerCase();
   next.overlay.activeScene = CUSTOM_SCENE_MODES.includes(rawActiveScene) ? rawActiveScene : '';
 
@@ -494,13 +521,32 @@ export function ensureStateDefaults(candidate) {
   const rawFacecam = next.overlay.facecam && typeof next.overlay.facecam === 'object' ? next.overlay.facecam : {};
   const validCorners = ['bottom-left', 'bottom-right', 'top-left', 'top-right'];
   const validFcModes = ['auto', '1', '2'];
+  const legacyFcSize = Number.isFinite(Number(rawFacecam.size))
+    ? Math.round(Math.min(900, Math.max(120, Number(rawFacecam.size))))
+    : defFacecam.size;
+  const fcWidth = Number.isFinite(Number(rawFacecam.width))
+    ? Math.round(Math.min(900, Math.max(120, Number(rawFacecam.width))))
+    : legacyFcSize;
+  const fcHeight = Number.isFinite(Number(rawFacecam.height))
+    ? Math.round(Math.min(760, Math.max(120, Number(rawFacecam.height))))
+    : Math.min(760, legacyFcSize);
   next.overlay.facecam = {
     ...defFacecam,
     ...rawFacecam,
+    positionMode: rawFacecam.positionMode === 'manual' ? 'manual' : 'auto',
     corner: validCorners.includes(rawFacecam.corner) ? rawFacecam.corner : defFacecam.corner,
-    size: Number.isFinite(Number(rawFacecam.size))
-      ? Math.round(Math.min(360, Math.max(140, Number(rawFacecam.size))))
-      : defFacecam.size,
+    size: fcWidth,
+    width: fcWidth,
+    height: fcHeight,
+    posX: Number.isFinite(Number(rawFacecam.posX))
+      ? Math.round(Math.min(1800, Math.max(0, Number(rawFacecam.posX))))
+      : defFacecam.posX,
+    posY: Number.isFinite(Number(rawFacecam.posY))
+      ? Math.round(Math.min(960, Math.max(0, Number(rawFacecam.posY))))
+      : defFacecam.posY,
+    radius: Number.isFinite(Number(rawFacecam.radius))
+      ? Math.round(Math.min(120, Math.max(0, Number(rawFacecam.radius))))
+      : defFacecam.radius,
     casterMode: validFcModes.includes(String(rawFacecam.casterMode)) ? String(rawFacecam.casterMode) : defFacecam.casterMode,
     showNameTag: rawFacecam.showNameTag !== false,
     nameTag: typeof rawFacecam.nameTag === 'string' ? rawFacecam.nameTag.slice(0, 32) : defFacecam.nameTag,
@@ -577,6 +623,27 @@ export function ensureStateDefaults(candidate) {
     position: rawEb.position === 'bottom-center' ? 'bottom-center' : 'top-center',
     scale: Number.isFinite(Number(rawEb.scale)) ? Math.round(Math.min(1.25, Math.max(0.55, Number(rawEb.scale))) * 100) / 100 : defEb.scale,
     offsetY: Number.isFinite(Number(rawEb.offsetY)) ? Math.round(Math.min(180, Math.max(0, Number(rawEb.offsetY)))) : defEb.offsetY,
+  };
+
+  // Bottom-left Spectated Team Squad Card (normal spectate view)
+  const defSpc = createDefaultSpectateCard();
+  const rawSpc = next.overlay.spectateCard && typeof next.overlay.spectateCard === 'object' ? next.overlay.spectateCard : {};
+  next.overlay.spectateCard = {
+    teamId: typeof rawSpc.teamId === 'string' && rawSpc.teamId.trim() ? rawSpc.teamId.trim() : (next.teams[0]?.id || 't1'),
+    autoNext: rawSpc.autoNext !== false,
+    positionMode: rawSpc.positionMode === 'manual' ? 'manual' : 'auto',
+    posX: Number.isFinite(Number(rawSpc.posX)) ? Math.round(Math.min(1640, Math.max(0, Number(rawSpc.posX)))) : defSpc.posX,
+    posY: Number.isFinite(Number(rawSpc.posY)) ? Math.round(Math.min(940, Math.max(0, Number(rawSpc.posY)))) : defSpc.posY,
+    width: Number.isFinite(Number(rawSpc.width)) ? Math.round(Math.min(580, Math.max(260, Number(rawSpc.width)))) : defSpc.width,
+    headerHeight: Number.isFinite(Number(rawSpc.headerHeight)) ? Math.round(Math.min(80, Math.max(32, Number(rawSpc.headerHeight)))) : defSpc.headerHeight,
+    rowHeight: Number.isFinite(Number(rawSpc.rowHeight)) ? Math.round(Math.min(68, Math.max(26, Number(rawSpc.rowHeight)))) : defSpc.rowHeight,
+    scale: Number.isFinite(Number(rawSpc.scale)) ? Math.round(Math.min(1.35, Math.max(0.7, Number(rawSpc.scale))) * 100) / 100 : defSpc.scale,
+    colorMode: rawSpc.colorMode === 'custom' ? 'custom' : 'team',
+    customColor: hexOr(rawSpc.customColor, defSpc.customColor),
+    knockedColor: hexOr(rawSpc.knockedColor, defSpc.knockedColor),
+    elimStyle: rawSpc.elimStyle === 'dimmed' ? 'dimmed' : 'blank',
+    showRole: rawSpc.showRole !== false,
+    showPhotos: Boolean(rawSpc.showPhotos),
   };
 
   // Bottom ticker sizing defaults & bounds
@@ -1055,10 +1122,12 @@ export function createDefaultState() {
         headToHead: false,
         mapBadge: true,
         facecam: true,
+        spectateCard: false,
       },
       facecam: createDefaultFacecam(),
       topBar: createDefaultTopBar(),
       elimBanner: createDefaultElimBanner(),
+      spectateCard: createDefaultSpectateCard(),
       topTeamsStrip: createDefaultTopTeamsStrip(),
       standings: createDefaultStandingsOverlay(),
       sideBoardMode: 'compact', // 'compact' | 'detailed'
