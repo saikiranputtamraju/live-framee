@@ -9,6 +9,7 @@ import {
   ZONE_PHASES,
   THEME_SCENE_SLOTS,
   createDefaultTheme,
+  createDefaultScrims,
   generateThemeId,
   normalizeTheme,
   syncActiveThemeSnapshot,
@@ -24,6 +25,9 @@ import {
   formatClock,
   escapeHtml,
   teamBadgeMarkup,
+  BROADCAST_PALETTES,
+  TOURNAMENT_SIDEBOARD_STYLES,
+  getBroadcastPalette,
 } from './shared.js';
 
 // Extensible custom scene entries shown automatically in OBS & Links:
@@ -154,10 +158,10 @@ function toast(msg, kind = 'info') {
 }
 
 // Copy helper
-async function copyText(text) {
+async function copyText(text, msg = 'Copied URL to clipboard') {
   try {
     await navigator.clipboard.writeText(text);
-    toast('Copied URL to clipboard', 'ok');
+    toast(msg, 'ok');
   } catch {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -165,7 +169,7 @@ async function copyText(text) {
     ta.select();
     document.execCommand('copy');
     ta.remove();
-    toast('Copied URL to clipboard', 'ok');
+    toast(msg, 'ok');
   }
 }
 
@@ -316,6 +320,8 @@ const LAYER_DEFS = [
   { key: 'booyah', label: 'Booyah! Banner', danger: true },
   { key: 'brb', label: 'Starting / Be Ready', danger: true },
   { key: 'banner', label: 'Live Banner / MP4', danger: true },
+  { key: 'spectateCard', label: 'Spectate Card' },
+  { key: 'scrimsTable', label: 'Scrims Points Table' },
   { key: 'clashSquad', label: 'Clash Squad HUD' },
 ];
 
@@ -1138,22 +1144,45 @@ function renderGraphicsPanel() {
 
       <div class="card">
         <div class="card-title">
-          <span>Side Team Board Layout</span>
+          <span>Tournament Theme &amp; Side Table</span>
           <button class="btn btn-sm" id="sb-size-reset" type="button">Reset Size</button>
         </div>
+        <div class="field" style="margin-bottom:10px;">
+          <label>Tournament Color Palette <span style="font-size:10px;color:var(--ui-text-muted);">(separate from Scrims)</span></label>
+          <div class="pal-grid">
+            ${BROADCAST_PALETTES.map((p) => `
+              <button type="button" class="pal-chip ${(ov.tournamentPaletteId || 'esports-green') === p.id ? 'active' : ''}" data-tourn-pal="${p.id}" style="--p-acc:${p.accent};">
+                <span class="pal-dots"><i style="background:${p.rankBg};"></i><i style="background:${p.accent};"></i></span>
+                <span class="pal-chip-name">${escapeHtml(p.name)}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
         <div class="grid-2" style="margin-bottom:10px;">
+          <div class="field"><label>Side Table Style</label>
+            <select class="select" id="sb-style">
+              ${TOURNAMENT_SIDEBOARD_STYLES.map((st) => `
+                <option value="${st.id}" ${(ov.sideBoardStyle || 'esports-pro') === st.id ? 'selected' : ''}>${escapeHtml(st.name)}</option>
+              `).join('')}
+            </select>
+          </div>
           <div class="field"><label>Position</label>
             <select class="select" id="sb-pos">
               <option value="right" ${ov.sideBoardPosition === 'right' ? 'selected' : ''}>Right Edge</option>
               <option value="left" ${ov.sideBoardPosition === 'left' ? 'selected' : ''}>Left Edge</option>
             </select>
           </div>
+        </div>
+        <div class="grid-2" style="margin-bottom:10px;align-items:end;">
           <div class="field"><label>Density</label>
             <select class="select" id="sb-mode">
-              <option value="compact" ${ov.sideBoardMode === 'compact' ? 'selected' : ''}>Compact (FFWS)</option>
+              <option value="compact" ${ov.sideBoardMode === 'compact' ? 'selected' : ''}>Compact (Tag)</option>
               <option value="detailed" ${ov.sideBoardMode === 'detailed' ? 'selected' : ''}>Detailed (Full Name)</option>
             </select>
           </div>
+          <label style="font-size:12px;display:flex;align-items:center;gap:6px;color:var(--ui-text-secondary);cursor:pointer;height:34px;">
+            <input type="checkbox" id="sb-show-pts" ${ov.sideBoardShowPts !== false ? 'checked' : ''} /> Show PTS under name
+          </label>
         </div>
         <div class="grid-2" style="margin-bottom:10px;">
           <div class="field">
@@ -1764,7 +1793,16 @@ function renderGraphicsPanel() {
     commitChange();
   });
 
-  // Side Board
+  // Side Board (Tournament independent palette & side table styles)
+  el.querySelectorAll('[data-tourn-pal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ov.tournamentPaletteId = btn.dataset.tournPal;
+      commitChange();
+      toast(`Tournament theme: ${getBroadcastPalette(ov.tournamentPaletteId).name}`, 'ok');
+    });
+  });
+  el.querySelector('#sb-style')?.addEventListener('change', (e) => { ov.sideBoardStyle = e.target.value; commitChange(); });
+  el.querySelector('#sb-show-pts')?.addEventListener('change', (e) => { ov.sideBoardShowPts = e.target.checked; commitChange({ reRender: false }); });
   el.querySelector('#sb-pos').addEventListener('change', (e) => { ov.sideBoardPosition = e.target.value; commitChange(); });
   el.querySelector('#sb-mode').addEventListener('change', (e) => { ov.sideBoardMode = e.target.value; commitChange(); });
   el.querySelector('#sb-width').addEventListener('input', (e) => {
@@ -2785,6 +2823,29 @@ function renderTeamsPanel() {
       </div>
     </div>
 
+    <div class="card" style="--scr-ui-accent:var(--ui-accent,#ffaa00)">
+      <div class="card-title">
+        <span>Quick Paste Slot List (1–12 Teams)</span>
+        <span class="meta">Paste numbered WhatsApp/Discord list to fill all 12 slots in 1 click</span>
+      </div>
+      <div class="scr-slot-grid">
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <textarea class="scr-slot-textarea" id="tm-slot-input" style="min-height:185px;" placeholder="1.DARK REIGN&#10;2.AVENGERS&#10;3.Team X&#10;4.MATRIX ESPORTS 🐜&#10;5.DARK ORDER&#10;...&#10;12.Azmi ESports">${escapeHtml(slotListDraftText)}</textarea>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <label style="font-size:11.5px;display:flex;align-items:center;gap:5px;color:var(--ui-text-secondary);cursor:pointer;">
+              <input type="checkbox" id="tm-slot-reset-scores" ${slotListResetScores ? 'checked' : ''} /> Reset scores
+            </label>
+            <label style="font-size:11.5px;display:flex;align-items:center;gap:5px;color:var(--ui-text-secondary);cursor:pointer;">
+              <input type="checkbox" id="tm-slot-clear-logos" ${slotListClearLogos ? 'checked' : ''} /> Clear old logos
+            </label>
+            <button class="btn btn-sm" id="tm-slot-load-cur" type="button" style="margin-left:auto;">Load Current</button>
+            <button class="btn btn-sm btn-primary" id="tm-slot-apply" type="button">Apply Slot List</button>
+          </div>
+        </div>
+        <div class="scr-slot-preview" id="tm-slot-preview">${renderSlotPreviewMarkup(parseSlotListText(slotListDraftText))}</div>
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-title">
         <span>Edit Squad Roster (12 Slots)</span>
@@ -2914,6 +2975,33 @@ function renderTeamsPanel() {
     }
     const ok = await runTeamReset('single', { teamId: selectedTeam.id });
     if (ok) toast(`Slot ${selectedTeam.slot} reset to blank.`, 'ok');
+  });
+
+  const tmSlotInput = el.querySelector('#tm-slot-input');
+  const tmSlotPreview = el.querySelector('#tm-slot-preview');
+  tmSlotInput?.addEventListener('input', () => {
+    slotListDraftText = tmSlotInput.value;
+    if (tmSlotPreview) tmSlotPreview.innerHTML = renderSlotPreviewMarkup(parseSlotListText(slotListDraftText));
+  });
+  el.querySelector('#tm-slot-reset-scores')?.addEventListener('change', (e) => {
+    slotListResetScores = e.target.checked;
+  });
+  el.querySelector('#tm-slot-clear-logos')?.addEventListener('change', (e) => {
+    slotListClearLogos = e.target.checked;
+  });
+  el.querySelector('#tm-slot-load-cur')?.addEventListener('click', () => {
+    slotListDraftText = formatCurrentTeamsAsSlotList();
+    if (tmSlotInput) tmSlotInput.value = slotListDraftText;
+    if (tmSlotPreview) tmSlotPreview.innerHTML = renderSlotPreviewMarkup(parseSlotListText(slotListDraftText));
+  });
+  el.querySelector('#tm-slot-apply')?.addEventListener('click', () => {
+    const parsed = parseSlotListText(tmSlotInput?.value ?? slotListDraftText);
+    if (!parsed.length) {
+      toast('Paste a numbered slot list first (e.g. 1.DARK REIGN)', 'err');
+      return;
+    }
+    const count = applySlotListToTeams(parsed, { resetScores: slotListResetScores, clearLogos: slotListClearLogos });
+    toast(`Updated ${count} team slots from slot list!`, 'ok');
   });
 
   el.querySelector('#tm-select').addEventListener('change', (e) => {
@@ -3046,6 +3134,8 @@ function renderObsPanel() {
     { name: 'Master Live Overlay (All Active Layers)', url: `${origin}/overlay`, desc: 'Recommended: add ONE 1920x1080 Browser Source in OBS and control everything here.' },
     { name: 'In-Match HUD Only (Top Bar + Side Board + Alerts)', url: `${origin}/overlay?mode=hud`, desc: 'Layer separately over Free Fire gameplay capture.' },
     { name: 'Gameplay Overlay (Top Bar + Side Board + Facecam)', url: `${origin}/overlay?mode=gameplay`, desc: 'Transparent gameplay layer with frameless corner facecam slot that coordinates with HUD.' },
+    { name: 'Scrims / Paid Lobby (All-in-One Solo Mode)', url: `${origin}/overlay?mode=scrims`, desc: 'Dedicated daily scrims & paid lobby URL: Top Bar, Side Board, Spectate, Ticker & framed Points Table uploads.' },
+    { name: 'Scrims Points Table Frame Only', url: `${origin}/overlay?mode=scrimspt`, desc: 'Only the broadcast-framed uploaded points table (side or fullscreen).' },
     { name: 'Facecam Only (Transparent Position / Tag / Optional Frame)', url: `${origin}/overlay?mode=facecam`, desc: 'Isolated transparent facecam tag and optional light frame for background-removed webcams.' },
     { name: 'Top Match Bar Only', url: `${origin}/overlay?mode=topbar`, desc: 'Match #, Map, Zone Clock, Teams/Alive/Kills.' },
     { name: 'Side Live Team Board Only', url: `${origin}/overlay?mode=sideboard`, desc: '12-squad alive pips and kills vertical board.' },
@@ -5437,9 +5527,1882 @@ function renderBannersPanel() {
   });
 }
 
+// ============ SMART 12-TEAM SLOT LIST PARSER & SCRIMS SOLO-CASTER STUDIO ============
+let scrimsUploadLabelDraft = '';
+let slotListDraftText = '';
+let slotListResetScores = true;
+let slotListClearLogos = true;
+let scrimsDrawer = ''; // '' | 'slots' | 'table' | 'overlay' | 'review'
+let scrimsSortBy = 'slot'; // 'slot' | 'kills'
+let scrimsExpandedTeamId = ''; // id of team whose ⋯ row is open
+let scrimsPendingLogoTeamId = '';
+let scrimsReviewFilter = 'all'; // 'all' | 'alive' | 'out' | 'issues'
+let scrimsReviewSort = 'standings'; // 'standings' | 'slot' | 'kills'
+let scrimsReviewVerifiedMatch = 0;
+
+const SLOT_LIST_SAMPLE = [
+  '1.DARK REIGN',
+  '2.AVENGERS',
+  '3.Team X',
+  '4.MATRIX ESPORTS 🐜',
+  '5.DARK ORDER',
+  '6.RBZ x HARISCAR',
+  '7.TEZxHPZ ESPORTS',
+  '8. J4K KNIGHTS',
+  '9.CLUTCH GOD',
+  '10.TITANIUM X',
+  '11.MCL Esports',
+  '12.Azmi ESports',
+].join('\n');
+
+const SLOT_FILLER_WORDS = new Set(['ESPORTS', 'ESPORT', 'GAMING', 'OFFICIAL', 'CLAN', 'SQUAD', 'THE', 'OF', 'AND']);
+
+function generateTeamTag(rawName, fallbackSlot = 1) {
+  const ascii = String(rawName || '')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!ascii) return `T${fallbackSlot}`;
+
+  // Handle compact "TEZxHPZ" style separators
+  const expanded = ascii.replace(/([A-Za-z0-9]{2,})[xX]([A-Za-z0-9]{2,})/g, '$1 $2');
+  const allWords = expanded.toUpperCase().split(/\s+/).filter(Boolean);
+  if (allWords.length === 2 && allWords[0] === 'TEAM' && allWords[1].length === 1) {
+    return `TM${allWords[1]}`;
+  }
+  const meaningful = allWords.filter((w) => !SLOT_FILLER_WORDS.has(w) && w !== 'X');
+  const pool = meaningful.length ? meaningful : allWords;
+
+  if (pool.length === 1) {
+    const w = pool[0];
+    if (w.length <= 4) {
+      if (w.length === 1 && allWords.length > 1) {
+        const prefix = allWords.find((x) => x !== w) || 'T';
+        return `${prefix.slice(0, 2)}${w}`.slice(0, 4);
+      }
+      return w;
+    }
+    const cons = w[0] + w.slice(1).replace(/[AEIOU]/g, '');
+    if (w.length >= 6 && cons.length >= 3) {
+      return (cons.slice(0, 3)).slice(0, 4);
+    }
+    return w.slice(0, 3);
+  }
+
+  // Prefer short pre-existing tag words like "RBZ x HARISCAR" or "J4K KNIGHTS" or "MCL Esports"
+  if (pool[0].length <= 3 && (pool[0].length >= 2 || /\d/.test(pool[0]))) {
+    return pool[0];
+  }
+  if (pool.length === 2) {
+    if (pool[1].length === 1) return `${pool[0][0]}${pool[1]}`;
+    return `${pool[0][0]}${pool[1][0]}`;
+  }
+  return pool.slice(0, 4).map((w) => w[0]).join('').slice(0, 4);
+}
+
+function parseSlotListText(raw) {
+  const lines = String(raw || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines.length) return [];
+
+  const slots = new Map();
+  let autoCursor = 1;
+
+  for (const line of lines) {
+    // Strip common bullets/headers like "Slot List:"
+    if (/^(slot\s*list|slots|teams|lobby)\s*:?\s*$/i.test(line)) continue;
+    const match = line.match(/^(?:slot\s*)?#?(\d{1,2})\s*[.):\-–—|]*\s*(.+)$/i);
+    let slot = 0;
+    let name = '';
+    if (match && match[2].trim()) {
+      slot = Number(match[1]);
+      name = match[2].trim();
+    } else {
+      name = line.replace(/^[•*\-–—]+\s*/, '').trim();
+      while (slots.has(autoCursor) && autoCursor <= 12) autoCursor++;
+      slot = autoCursor;
+    }
+    if (!name || slot < 1 || slot > 12) continue;
+    // Trim stray trailing punctuation while keeping emojis & letters
+    name = name.replace(/\s+/g, ' ').trim().slice(0, 36);
+    slots.set(slot, {
+      slot,
+      name,
+      tag: generateTeamTag(name, slot),
+    });
+  }
+
+  return Array.from(slots.values()).sort((a, b) => a.slot - b.slot);
+}
+
+function formatCurrentTeamsAsSlotList() {
+  return (workState?.teams || [])
+    .slice()
+    .sort((a, b) => (Number(a.slot) || 0) - (Number(b.slot) || 0))
+    .map((t) => `${t.slot}.${t.name}`)
+    .join('\n');
+}
+
+function renderSlotPreviewMarkup(parsedEntries) {
+  const bySlot = new Map((parsedEntries || []).map((e) => [e.slot, e]));
+  const teams = workState?.teams || [];
+  let html = '';
+  for (let i = 1; i <= 12; i++) {
+    const entry = bySlot.get(i);
+    const col = teams.find((t) => Number(t.slot) === i)?.color || '#ffaa00';
+    if (entry) {
+      html += `
+        <div class="scr-slot-pill" style="--tc-color:${escapeHtml(col)}">
+          <span class="scr-slot-num">${i}</span>
+          <span class="scr-slot-tag">${escapeHtml(entry.tag)}</span>
+          <span class="scr-slot-name" title="${escapeHtml(entry.name)}">${escapeHtml(entry.name)}</span>
+        </div>
+      `;
+    } else {
+      html += `
+        <div class="scr-slot-pill is-empty" style="--tc-color:${escapeHtml(col)}">
+          <span class="scr-slot-num">${i}</span>
+          <span class="scr-slot-tag">—</span>
+          <span class="scr-slot-name">Unchanged</span>
+        </div>
+      `;
+    }
+  }
+  return html;
+}
+
+function applySlotListToTeams(entries, { resetScores = true, clearLogos = true } = {}) {
+  if (!workState || !Array.isArray(workState.teams) || !entries.length) return 0;
+  let updated = 0;
+  for (const entry of entries) {
+    const team = workState.teams.find((t) => Number(t.slot) === entry.slot);
+    if (!team) continue;
+    team.name = entry.name;
+    team.tag = entry.tag;
+    if (clearLogos) {
+      team.logoUrl = '';
+      team.photoUrl = '';
+    }
+    if (resetScores) {
+      team.placement = 0;
+      team.booyah = false;
+      team.eliminatedAt = null;
+      team.bonusPts = 0;
+      (team.players || []).forEach((p, idx) => {
+        p.ign = `${entry.tag}·P${idx + 1}`;
+        p.status = 'alive';
+        p.kills = 0;
+        p.damage = 0;
+        p.knocks = 0;
+        p.headshots = 0;
+        if (clearLogos) p.logoUrl = '';
+      });
+    } else if (clearLogos) {
+      (team.players || []).forEach((p) => { p.logoUrl = ''; });
+    }
+    updated++;
+  }
+  if (resetScores && workState.match) {
+    workState.match.phase = 'LIVE';
+  }
+  commitChange({ recordUndo: true });
+  return updated;
+}
+
+function ensureScrimsObj() {
+  if (!workState.overlay) workState.overlay = {};
+  if (!workState.overlay.layers) workState.overlay.layers = {};
+  if (!workState.overlay.scrims || typeof workState.overlay.scrims !== 'object') {
+    workState.overlay.scrims = createDefaultScrims();
+  }
+  const scr = workState.overlay.scrims;
+  if (!Array.isArray(scr.tables)) scr.tables = [];
+  return scr;
+}
+
+function scrimsWipeTeam(team) {
+  if (!team) return;
+  const ov = workState.overlay;
+  team.players.forEach((p) => { p.status = 'eliminated'; });
+  if (!team.placement) team.placement = nextOpenPlacement();
+  team.booyah = false;
+  team.eliminatedAt = Date.now();
+  const autoSw = advanceSpectateToNextAlive(team.id, { onlyIfCurrent: true });
+  commitChange();
+  if (autoAlerts) {
+    const stats = getMatchTeamStats(team, workState.tournament);
+    sync.sendAlert({
+      kind: 'wiped',
+      title: `${team.name} ELIMINATED`,
+      subtitle: `${team.tag} · FINISHED #${team.placement}`,
+      teamId: team.id,
+      teamName: team.name,
+      teamLogo: team.logoUrl || '',
+      teamPhoto: team.photoUrl || '',
+      playerPhotos: (team.players || []).map((p) => p.logoUrl || '').filter(Boolean),
+      placement: team.placement,
+      posPts: stats.placementPts,
+      elims: stats.kills,
+      teamTag: `#${team.placement}`,
+      teamColor: team.color || '#df8532',
+      durationMs: 5200,
+    });
+  }
+  toast(autoSw ? `${team.tag} OUT #${team.placement} → Spec ${autoSw.tag}` : `${team.tag} OUT #${team.placement}`, 'info');
+}
+
+function setTeamKillsExact(team, rawValue) {
+  if (!team || !team.players?.length) return false;
+  const target = Math.max(0, Math.min(48, Math.round(Number(rawValue) || 0)));
+  const current = team.players.reduce((sum, p) => sum + (Number(p.kills) || 0), 0);
+  let diff = target - current;
+  if (diff === 0) return false;
+  if (diff > 0) {
+    const recipient = team.players.find((p) => p.status === 'alive') || team.players[0];
+    recipient.kills = (Number(recipient.kills) || 0) + diff;
+    recipient.damage = (Number(recipient.damage) || 0) + diff * 180;
+  } else {
+    let rem = -diff;
+    for (let i = team.players.length - 1; i >= 0 && rem > 0; i--) {
+      const p = team.players[i];
+      const k = Number(p.kills) || 0;
+      if (k > 0) {
+        const take = Math.min(k, rem);
+        p.kills = k - take;
+        rem -= take;
+      }
+    }
+  }
+  return true;
+}
+
+function computeScrimsReview(entries) {
+  const placeCounts = new Map();
+  entries.forEach(({ team }) => {
+    const p = Number(team.placement) || 0;
+    if (p > 0) placeCounts.set(p, (placeCounts.get(p) || 0) + 1);
+  });
+  const dupPlacements = new Set();
+  placeCounts.forEach((cnt, p) => {
+    if (cnt > 1) dupPlacements.add(p);
+  });
+
+  let scoreIssueCount = 0;
+  let anyIssueCount = 0;
+  let logoCount = 0;
+  let totalPtsSum = 0;
+  let winner = null;
+  const byId = new Map();
+
+  entries.forEach(({ team, stats }) => {
+    const p = Number(team.placement) || 0;
+    const hasLogo = Boolean(sanitizeMediaUrl(team.logoUrl));
+    if (hasLogo) logoCount++;
+    totalPtsSum += stats.totalPts;
+    if (p === 1 || team.booyah) winner = winner || team;
+    const hasDupPlace = p > 0 && dupPlacements.has(p);
+    const missingPlace = stats.eliminated && p === 0;
+    const highKills = stats.kills > 24;
+    const scoreIssue = hasDupPlace || missingPlace || highKills;
+    const hasAnyIssue = scoreIssue || !hasLogo;
+    if (scoreIssue) scoreIssueCount++;
+    if (hasAnyIssue) anyIssueCount++;
+    byId.set(team.id, { hasLogo, hasDupPlace, missingPlace, highKills, scoreIssue, hasAnyIssue });
+  });
+
+  return {
+    dupPlacements,
+    scoreIssueCount,
+    anyIssueCount,
+    logoCount,
+    totalPtsSum,
+    winner,
+    byId,
+  };
+}
+
+function autoFixScrimsPlacements() {
+  const teams = workState.teams || [];
+  const totalSlots = Math.max(12, teams.length);
+  const alive = teams.filter((t) => (t.players || []).some((p) => p.status !== 'eliminated'));
+  let changed = 0;
+
+  // If exactly 1 squad remains alive, award Booyah #1 cleanly
+  if (alive.length === 1 && (Number(alive[0].placement) || 0) !== 1) {
+    teams.forEach((t) => {
+      if (t.id !== alive[0].id && Number(t.placement) === 1) {
+        t.placement = 0;
+        t.booyah = false;
+      }
+    });
+    alive[0].placement = 1;
+    alive[0].booyah = true;
+    changed++;
+  }
+
+  // Keep valid unique placements for eliminated teams; reassign missing or duplicate ones
+  const used = new Set();
+  teams.forEach((t) => {
+    const isAlive = (t.players || []).some((p) => p.status !== 'eliminated');
+    if (isAlive && Number(t.placement) === 1) used.add(1);
+  });
+
+  const elimTeams = teams
+    .filter((t) => (t.players || []).every((p) => p.status === 'eliminated'))
+    .sort((a, b) => (Number(a.eliminatedAt) || 0) - (Number(b.eliminatedAt) || 0));
+
+  const needsRank = [];
+  elimTeams.forEach((t) => {
+    const p = Number(t.placement) || 0;
+    if (p >= 1 && p <= totalSlots && !used.has(p)) {
+      used.add(p);
+    } else {
+      needsRank.push(t);
+    }
+  });
+
+  // Assign open ranks from worst (12) down to best for earliest eliminated first
+  const openRanks = [];
+  for (let r = totalSlots; r >= 1; r--) {
+    if (!used.has(r)) openRanks.push(r);
+  }
+  needsRank.forEach((t, idx) => {
+    if (openRanks[idx]) {
+      t.placement = openRanks[idx];
+      t.booyah = t.placement === 1;
+      changed++;
+    }
+  });
+
+  return changed;
+}
+
+function buildScrimsReviewSummaryText(entries, scr, match) {
+  const header = `${scr.lobbyName || 'DAILY SCRIMS'} · ${scr.lobbyTag || 'SCRIMS'} · MATCH ${match.number || 1}`;
+  const ranked = entries.slice().sort((a, b) => {
+    if (b.stats.totalPts !== a.stats.totalPts) return b.stats.totalPts - a.stats.totalPts;
+    const pa = Number(a.team.placement) || 99;
+    const pb = Number(b.team.placement) || 99;
+    if (pa !== pb) return pa - pb;
+    return b.stats.kills - a.stats.kills;
+  });
+  const lines = ranked.map((e, i) => {
+    const pos = e.team.placement ? `#${e.team.placement}` : 'LIVE';
+    const win = e.team.booyah || e.team.placement === 1 ? ' ★' : '';
+    return `${i + 1}. ${e.team.name} (${e.team.tag}) — ${pos}${win} | ${e.stats.kills}K | ${e.stats.totalPts} pts`;
+  });
+  return [header, '─'.repeat(32), ...lines].join('\n');
+}
+
+function renderScrimsPanel() {
+  const el = document.getElementById('panel-scrims');
+  if (!el || !workState) return;
+  const scr = ensureScrimsObj();
+  const ov = workState.overlay;
+  const l = ov.layers;
+  const m = workState.match || {};
+  const summary = getAliveSummary(workState.teams);
+  const activePt = scr.tables.find((t) => t.id === scr.activeTableId) || scr.tables[0] || null;
+  if (!scrimsUploadLabelDraft) {
+    scrimsUploadLabelDraft = `MATCH ${m.number || scr.tables.length + 1}`;
+  }
+
+  const tb = ov.topBar || (ov.topBar = { positionMode: 'auto', align: 'center', width: 1856, height: 68, scale: 1, posX: 32, posY: 24 });
+  const fc = ov.facecam || (ov.facecam = { corner: 'bottom-left', width: 200, height: 200 });
+  const tk = ov.ticker || (ov.ticker = { fontSize: 19, height: 44, speed: 45, width: 1920, items: [] });
+
+  const tierPresets = [
+    { tag: '₹155 LOBBY', name: '₹155 PAID LOBBY', accent: '#ffaa00' },
+    { tag: '₹200 MEGA', name: '₹200 MEGA PAID LOBBY', accent: '#ff6b00' },
+    { tag: 'FREE SCRIMS', name: 'DAILY GRINDING SCRIMS', accent: '#10d98c' },
+    { tag: 'CUSTOM ROOM', name: 'PAID CUSTOM LOBBY', accent: '#00c8f8' },
+  ];
+  const accentSwatches = ['#ffaa00', '#ff6b00', '#ff2e44', '#10d98c', '#00c8f8', '#f5b700'];
+
+  const allEntries = (workState.teams || [])
+    .map((team) => ({ team, stats: getMatchTeamStats(team, workState.tournament) }));
+  const teamsBySlot = allEntries.slice().sort((a, b) => (Number(a.team.slot) || 0) - (Number(b.team.slot) || 0));
+  const aliveEntries = allEntries
+    .filter((e) => !e.stats.eliminated)
+    .sort((a, b) => {
+      if (scrimsSortBy === 'kills') {
+        if (b.stats.kills !== a.stats.kills) return b.stats.kills - a.stats.kills;
+        if (b.stats.alive !== a.stats.alive) return b.stats.alive - a.stats.alive;
+      }
+      return (Number(a.team.slot) || 0) - (Number(b.team.slot) || 0);
+    });
+  const elimEntries = allEntries
+    .filter((e) => e.stats.eliminated)
+    .sort((a, b) => {
+      const pa = Number(a.team.placement) || 99;
+      const pb = Number(b.team.placement) || 99;
+      if (pa !== pb) return pa - pb;
+      return (Number(a.team.slot) || 0) - (Number(b.team.slot) || 0);
+    });
+
+  const ptCount = scr.tables.length;
+  const isPtLive = Boolean(l.scrimsTable && activePt);
+  const showWinInline = aliveEntries.length <= 3;
+  const confirmResetScores = pendingResetAction === 'scrims-scores';
+  const confirmResetBlank = pendingResetAction === 'scrims-blank';
+  const confirmNextMatch = pendingResetAction === 'scrims-next';
+  const confirmClearLobby = pendingResetAction === 'scrims-clear';
+  const parsedDraft = parseSlotListText(slotListDraftText);
+
+  const logoThumbHtml = (team) => {
+    const url = sanitizeMediaUrl(team.logoUrl);
+    if (url) {
+      return `<img src="${escapeHtml(url)}" alt="${escapeHtml(team.tag)}" /><span class="scr-logo-hint">Edit</span>`;
+    }
+    return `<span class="scr-logo-fallback">${escapeHtml((team.tag || 'T').slice(0, 3))}</span><span class="scr-logo-hint">+Logo</span>`;
+  };
+
+  const reviewData = computeScrimsReview(allEntries);
+  const currentMatchNum = Number(m.number) || 1;
+  const isMatchVerified = scrimsReviewVerifiedMatch === currentMatchNum && reviewData.scoreIssueCount === 0;
+  const reviewBadgeHtml = reviewData.scoreIssueCount > 0
+    ? `<span class="scr-btn-badge err">${reviewData.scoreIssueCount}</span>`
+    : (isMatchVerified ? `<span class="scr-btn-badge ok">✓</span>` : '');
+
+  const reviewSortedEntries = allEntries
+    .filter(({ team, stats }) => {
+      if (scrimsReviewFilter === 'alive') return !stats.eliminated;
+      if (scrimsReviewFilter === 'out') return stats.eliminated;
+      if (scrimsReviewFilter === 'issues') return reviewData.byId.get(team.id)?.hasAnyIssue;
+      return true;
+    })
+    .sort((a, b) => {
+      if (scrimsReviewSort === 'slot') return (Number(a.team.slot) || 0) - (Number(b.team.slot) || 0);
+      if (scrimsReviewSort === 'kills') {
+        if (b.stats.kills !== a.stats.kills) return b.stats.kills - a.stats.kills;
+        return b.stats.totalPts - a.stats.totalPts;
+      }
+      // standings
+      if (b.stats.totalPts !== a.stats.totalPts) return b.stats.totalPts - a.stats.totalPts;
+      const pa = Number(a.team.placement) || 99;
+      const pb = Number(b.team.placement) || 99;
+      if (pa !== pb) return pa - pb;
+      if (b.stats.kills !== a.stats.kills) return b.stats.kills - a.stats.kills;
+      return (Number(a.team.slot) || 0) - (Number(b.team.slot) || 0);
+    });
+
+  const maxSlots = Math.max(12, allEntries.length);
+
+  el.innerHTML = `
+    <div style="--scr-ui-accent:${escapeHtml(scr.accentColor || '#ffaa00')}">
+      <input type="file" id="scr-team-logo-file" accept="image/png,image/jpeg,image/webp" style="display:none;" />
+
+      <!-- Top Bar -->
+      <div class="scr-hero-bar">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;">
+          <span class="scr-pt-badge" style="position:static;box-shadow:none;">${escapeHtml(scr.lobbyTag || 'SCRIMS')}</span>
+          <strong style="font-size:15px;color:var(--ui-text);">${escapeHtml(scr.lobbyName || 'Daily Scrims')}</strong>
+          <div style="display:flex;gap:12px;align-items:center;margin-left:4px;">
+            <div class="mt-stat"><span class="mt-stat-label">Teams</span><span class="mt-stat-val alive">${summary.aliveTeams}/${summary.totalTeams}</span></div>
+            <div class="mt-stat"><span class="mt-stat-label">Alive</span><span class="mt-stat-val">${summary.alivePlayers}</span></div>
+            <div class="mt-stat"><span class="mt-stat-label">Kills</span><span class="mt-stat-val accent">${summary.totalKills}</span></div>
+          </div>
+        </div>
+        <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn btn-sm ${scrimsDrawer === 'review' ? 'btn-primary' : ''}" id="scr-open-review">Review${reviewBadgeHtml}</button>
+          <button type="button" class="btn btn-sm ${scrimsDrawer === 'slots' ? 'btn-primary' : ''}" id="scr-open-slots">Teams &amp; Logos</button>
+          <button type="button" class="btn btn-sm ${scrimsDrawer === 'table' ? 'btn-primary' : ''}" id="scr-open-table">Points Table${ptCount ? ` (${ptCount})` : ''}</button>
+          <button type="button" class="btn btn-sm ${scrimsDrawer === 'overlay' ? 'btn-primary' : ''}" id="scr-open-overlay">Overlay Edit</button>
+        </div>
+      </div>
+
+      <!-- Calm On-Air Strip -->
+      <div class="scr-toggle-bar">
+        <button type="button" class="btn btn-sm ${isPtLive ? 'btn-live' : ''}" id="scr-tog-pt" ${!activePt ? 'disabled title="Upload a points table first"' : ''}>
+          ${isPtLive ? 'Table LIVE' : 'Points Table'}
+        </button>
+        <button type="button" class="btn btn-sm ${l.sideBoard ? 'btn-primary' : ''}" data-scr-layer="sideBoard">Side Board</button>
+        <button type="button" class="btn btn-sm ${l.topBar ? 'btn-primary' : ''}" data-scr-layer="topBar">Top Bar</button>
+        <button type="button" class="btn btn-sm ${l.spectateCard ? 'btn-primary' : ''}" data-scr-layer="spectateCard">Spectate</button>
+        <button type="button" class="btn btn-sm ${l.facecam ? 'btn-live' : ''}" data-scr-layer="facecam" title="Shortcut: C">Cam (C)</button>
+        <div style="margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <input class="input" id="scr-match-num" type="number" min="1" max="99" value="${m.number || 1}" style="width:52px;height:30px;text-align:center;" title="Match Number" />
+          <select class="select" id="scr-map" style="height:30px;width:116px;" title="Map">
+            ${MAPS.map((mp) => `<option value="${mp.id}" ${m.map === mp.id ? 'selected' : ''}>${mp.name}</option>`).join('')}
+          </select>
+          <button type="button" class="btn btn-sm ${confirmNextMatch ? 'btn-danger' : 'btn-primary'}" id="scr-next-match">${confirmNextMatch ? 'Confirm Next?' : 'Next Match'}</button>
+        </div>
+      </div>
+
+      <!-- Drawer 0: Dedicated Teams Review & Quick Audit -->
+      ${scrimsDrawer === 'review' ? `
+        <div class="scr-drawer">
+          <div class="scr-drawer-head">
+            <div class="scr-drawer-title">
+              Teams Review · Match ${currentMatchNum}
+              <span style="font-size:11.5px;font-weight:600;color:${reviewData.scoreIssueCount ? '#ff7a87' : (isMatchVerified ? '#10d98c' : 'var(--ui-text-muted)')};">
+                ${reviewData.scoreIssueCount ? `${reviewData.scoreIssueCount} score issue${reviewData.scoreIssueCount > 1 ? 's' : ''}` : (isMatchVerified ? 'Verified ✓' : 'No score issues')}
+              </span>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <button type="button" class="btn btn-sm" id="scr-rev-autofix" title="Assign #1 to last alive squad and fill missing/duplicate placements">Auto-Fix #</button>
+              <button type="button" class="btn btn-sm" id="scr-rev-copy">Copy Summary</button>
+              <button type="button" class="btn btn-sm" id="scr-rev-undo" ${document.getElementById('btn-undo')?.disabled ? 'disabled' : ''}>Undo</button>
+              <button type="button" class="btn btn-sm btn-ghost" id="scr-review-close">Close</button>
+            </div>
+          </div>
+
+          <div class="scr-rev-kpis">
+            <div class="scr-rev-kpi ${summary.aliveTeams === 1 ? 'is-ok' : ''}">
+              <span class="scr-rev-kpi-lbl">Alive Teams</span>
+              <span class="scr-rev-kpi-val">${summary.aliveTeams}/${summary.totalTeams}</span>
+            </div>
+            <div class="scr-rev-kpi ${summary.totalKills > 48 ? 'is-err' : ''}">
+              <span class="scr-rev-kpi-lbl">Total Kills</span>
+              <span class="scr-rev-kpi-val">${summary.totalKills}${summary.totalKills > 48 ? ' !' : ''}</span>
+            </div>
+            <div class="scr-rev-kpi ${reviewData.logoCount < allEntries.length ? 'is-warn' : 'is-ok'}">
+              <span class="scr-rev-kpi-lbl">Logos Set</span>
+              <span class="scr-rev-kpi-val">${reviewData.logoCount}/${allEntries.length}</span>
+            </div>
+            <div class="scr-rev-kpi ${reviewData.winner ? 'is-ok' : ''}">
+              <span class="scr-rev-kpi-lbl">Booyah #1</span>
+              <span class="scr-rev-kpi-val">${reviewData.winner ? escapeHtml(reviewData.winner.tag) : '—'}</span>
+            </div>
+            <div class="scr-rev-kpi ${reviewData.scoreIssueCount ? 'is-err' : 'is-ok'}">
+              <span class="scr-rev-kpi-lbl">Score Issues</span>
+              <span class="scr-rev-kpi-val">${reviewData.scoreIssueCount}</span>
+            </div>
+          </div>
+
+          <div class="scr-rev-toolbar">
+            <div class="scr-rev-chips">
+              <button type="button" class="scr-chip ${scrimsReviewFilter === 'all' ? 'active' : ''}" data-scr-rev-filter="all">All (${allEntries.length})</button>
+              <button type="button" class="scr-chip ${scrimsReviewFilter === 'alive' ? 'active' : ''}" data-scr-rev-filter="alive">Alive (${aliveEntries.length})</button>
+              <button type="button" class="scr-chip ${scrimsReviewFilter === 'out' ? 'active' : ''}" data-scr-rev-filter="out">Out (${elimEntries.length})</button>
+              <button type="button" class="scr-chip ${scrimsReviewFilter === 'issues' ? 'active' : ''}" data-scr-rev-filter="issues">Issues (${reviewData.anyIssueCount})</button>
+            </div>
+            <div class="scr-rev-chips">
+              <span style="font-size:10.5px;color:var(--ui-text-muted);text-transform:uppercase;font-weight:700;margin-right:2px;">Sort:</span>
+              <button type="button" class="scr-chip ${scrimsReviewSort === 'standings' ? 'active' : ''}" data-scr-rev-sort="standings">Standings</button>
+              <button type="button" class="scr-chip ${scrimsReviewSort === 'slot' ? 'active' : ''}" data-scr-rev-sort="slot">Slot</button>
+              <button type="button" class="scr-chip ${scrimsReviewSort === 'kills' ? 'active' : ''}" data-scr-rev-sort="kills">Kills</button>
+            </div>
+          </div>
+
+          <div class="scr-rev-table-wrap">
+            <table class="scr-rev-table">
+              <thead>
+                <tr>
+                  <th style="width:42px;" class="num">#</th>
+                  <th>Team</th>
+                  <th class="num">Status</th>
+                  <th class="num">Alive</th>
+                  <th class="num">Place #</th>
+                  <th class="num">Kills</th>
+                  <th class="num">P + K</th>
+                  <th class="num">Total</th>
+                  <th class="num">Quick</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${reviewSortedEntries.length ? reviewSortedEntries.map(({ team, stats }) => {
+                  const flag = reviewData.byId.get(team.id) || {};
+                  const isWin = team.booyah || Number(team.placement) === 1;
+                  const rowCls = isWin ? 'is-win' : (flag.scoreIssue ? 'is-issue' : (stats.eliminated ? 'is-out' : ''));
+                  const statusCls = isWin ? 'win' : (stats.eliminated ? 'out' : 'alive');
+                  const statusLbl = isWin ? 'WIN ★' : (stats.eliminated ? 'OUT' : 'ALIVE');
+                  const curP = Number(team.placement) || 0;
+                  const revResetKey = `scr-rs-${team.id}`;
+                  const isConfirmingRowReset = pendingResetAction === revResetKey;
+                  return `
+                    <tr class="${rowCls}">
+                      <td class="num"><span class="scr-slot-num-badge">${team.slot}</span></td>
+                      <td>
+                        <div class="scr-rev-team-cell">
+                          <button type="button" class="scr-logo-btn ${team.logoUrl ? 'has-logo' : ''}" style="width:28px;height:28px;" data-scr-logo-up="${team.id}" title="Upload logo for ${escapeHtml(team.name)}">
+                            ${logoThumbHtml(team)}
+                          </button>
+                          <div style="min-width:0;display:flex;flex-direction:column;gap:2px;">
+                            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                              <strong style="font-size:12.5px;color:var(--ui-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px;">${escapeHtml(team.name)}</strong>
+                              ${flag.hasDupPlace ? `<span class="scr-rev-flag err">Dup #</span>` : ''}
+                              ${flag.missingPlace ? `<span class="scr-rev-flag err">No #</span>` : ''}
+                              ${flag.highKills ? `<span class="scr-rev-flag err">High K</span>` : ''}
+                              ${!flag.hasLogo ? `<span class="scr-rev-flag warn">No Logo</span>` : ''}
+                            </div>
+                            <span style="font-size:10.5px;color:var(--ui-text-muted);font-family:var(--ui-font-mono);">${escapeHtml(team.tag)}</span>
+                          </div>
+                        </div>
+                      </td>
+                      <td class="num">
+                        <button type="button" class="scr-rev-status-btn ${statusCls}" data-scr-rev-status="${team.id}" title="${stats.eliminated ? 'Click to revive team' : 'Click to mark team eliminated'}">${statusLbl}</button>
+                      </td>
+                      <td class="num">
+                        <div class="scr-alive-pill" style="height:28px;grid-template-columns:22px 34px 22px;">
+                          <button type="button" data-scr-alive="${team.id}:-1" aria-label="Minus 1 alive">−</button>
+                          <span class="scr-alive-num ${stats.alive <= 1 ? 'is-low' : (stats.knocked > 0 ? 'has-knock' : '')}" style="font-size:11.5px;">${stats.alive}/4</span>
+                          <button type="button" data-scr-alive="${team.id}:1" aria-label="Plus 1 alive">+</button>
+                        </div>
+                      </td>
+                      <td class="num">
+                        <select class="scr-rev-place-sel ${flag.hasDupPlace ? 'is-dup' : (flag.missingPlace ? 'is-miss' : '')}" data-scr-rev-place="${team.id}" aria-label="Placement for ${escapeHtml(team.tag)}">
+                          <option value="0" ${curP === 0 ? 'selected' : ''}>—</option>
+                          ${Array.from({ length: maxSlots }, (_, i) => i + 1).map((n) => `<option value="${n}" ${curP === n ? 'selected' : ''}>#${n}</option>`).join('')}
+                        </select>
+                      </td>
+                      <td class="num">
+                        <div class="scr-rev-num-edit">
+                          <button type="button" data-scr-tkill="${team.id}:-1" aria-label="Minus 1 kill">−</button>
+                          <input type="number" min="0" max="48" value="${stats.kills}" data-scr-rev-kills="${team.id}" aria-label="Kills for ${escapeHtml(team.tag)}" />
+                          <button type="button" data-scr-tkill="${team.id}:1" aria-label="Plus 1 kill">+</button>
+                        </div>
+                      </td>
+                      <td class="num"><span class="scr-rev-break">${stats.placementPts}+${stats.killPts}</span></td>
+                      <td class="num"><span class="scr-rev-total">${stats.totalPts}</span></td>
+                      <td class="num">
+                        <div style="display:inline-flex;gap:4px;align-items:center;">
+                          <button type="button" class="btn btn-sm ${isWin ? 'btn-primary' : 'btn-ghost'}" data-scr-win="${team.id}" style="height:26px;padding:0 6px;font-size:11px;" title="Mark Booyah #1">★</button>
+                          <button type="button" class="btn btn-sm ${isConfirmingRowReset ? 'btn-danger' : 'btn-ghost'}" data-scr-rev-treset="${team.id}" style="height:26px;padding:0 6px;font-size:11px;" title="Reset this team's match score">${isConfirmingRowReset ? 'OK?' : '↺'}</button>
+                        </div>
+                      </td>
+                    </tr>
+                  `;
+                }).join('') : `
+                  <tr><td colspan="9" style="text-align:center;color:var(--ui-text-muted);padding:18px;">No teams match this filter.</td></tr>
+                `}
+              </tbody>
+            </table>
+          </div>
+
+          <div class="scr-rev-foot">
+            <span>Total Distributed: <strong style="color:var(--ui-text);font-family:var(--ui-font-mono);">${reviewData.totalPtsSum} pts</strong> · Duplicate ranks, missing placements &amp; missing logos auto-flagged above.</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <button type="button" class="btn btn-sm ${isMatchVerified ? 'btn-live' : ''}" id="scr-rev-verify">${isMatchVerified ? 'Reviewed ✓' : 'Mark Reviewed'}</button>
+              <button type="button" class="btn btn-sm ${confirmNextMatch ? 'btn-danger' : 'btn-primary'}" id="scr-rev-next">${confirmNextMatch ? 'Confirm Next?' : 'Next Match →'}</button>
+            </div>
+          </div>
+        </div>
+      ` : ''}
+
+      <!-- Drawer 1: Teams, Slot List Paste, Individual Logos & Reset -->
+      ${scrimsDrawer === 'slots' ? `
+        <div class="scr-drawer">
+          <div class="scr-drawer-head">
+            <div class="scr-drawer-title">
+              Teams &amp; Logos (12 Slots)
+              <span style="font-size:11.5px;font-weight:500;color:var(--ui-text-muted);" id="scr-slot-count">${parsedDraft.length ? `${parsedDraft.length} parsed` : 'Click any logo box to upload PNG/JPG'}</span>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <button type="button" class="btn btn-sm ${confirmResetScores ? 'btn-danger' : ''}" id="scr-reset-scores">${confirmResetScores ? 'Confirm?' : 'Reset Scores'}</button>
+              <button type="button" class="btn btn-sm btn-danger" id="scr-reset-blank">${confirmResetBlank ? 'Confirm Blank?' : 'Reset All 12 Teams'}</button>
+              <button type="button" class="btn btn-sm btn-ghost" id="scr-slot-close">Close</button>
+            </div>
+          </div>
+
+          <div class="scr-slot-grid">
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <textarea class="scr-slot-textarea" id="scr-slot-input" style="min-height:175px;" placeholder="${escapeHtml(SLOT_LIST_SAMPLE)}">${escapeHtml(slotListDraftText)}</textarea>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+                <label style="font-size:12px;display:flex;align-items:center;gap:5px;color:var(--ui-text-secondary);cursor:pointer;">
+                  <input type="checkbox" id="scr-slot-reset-scores" ${slotListResetScores ? 'checked' : ''} /> Reset scores
+                </label>
+                <label style="font-size:12px;display:flex;align-items:center;gap:5px;color:var(--ui-text-secondary);cursor:pointer;">
+                  <input type="checkbox" id="scr-slot-clear-logos" ${slotListClearLogos ? 'checked' : ''} /> Clear old logos
+                </label>
+                <button type="button" class="btn btn-sm" id="scr-slot-load-cur">Load Current</button>
+                <button type="button" class="btn btn-sm btn-primary" id="scr-slot-apply" style="margin-left:auto;">Apply Slot List</button>
+              </div>
+            </div>
+            <div class="scr-slot-preview" id="scr-slot-preview">${renderSlotPreviewMarkup(parsedDraft)}</div>
+          </div>
+
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--ui-border);">
+            <div style="font-size:11.5px;font-weight:700;color:var(--ui-text-secondary);margin-bottom:4px;">Individual Team Logos &amp; Names</div>
+            <div class="scr-roster-grid">
+              ${teamsBySlot.map(({ team }) => `
+                <div class="scr-roster-row" style="--tc-color:${escapeHtml(team.color || '#ffaa00')}">
+                  <span class="scr-slot-num-badge" style="min-width:16px;">${team.slot}</span>
+                  <button type="button" class="scr-logo-btn ${team.logoUrl ? 'has-logo' : ''}" data-scr-logo-up="${team.id}" title="Upload logo for Slot ${team.slot}">
+                    ${logoThumbHtml(team)}
+                  </button>
+                  <input class="input" data-scr-edit-name="${team.id}" value="${escapeHtml(team.name)}" maxlength="36" placeholder="Team Name" />
+                  <input class="input" data-scr-edit-tag="${team.id}" value="${escapeHtml(team.tag)}" maxlength="4" style="text-transform:uppercase;text-align:center;font-family:var(--ui-font-mono);font-weight:700;" placeholder="TAG" />
+                  ${team.logoUrl
+                    ? `<button type="button" class="btn btn-sm btn-ghost" data-scr-logo-del="${team.id}" style="height:26px;padding:0 5px;color:#ff6a79;" title="Remove logo">✕</button>`
+                    : `<button type="button" class="btn btn-sm btn-ghost" data-scr-logo-up="${team.id}" style="height:26px;padding:0 5px;font-size:10.5px;" title="Upload logo">+</button>`}
+                  <button type="button" class="btn btn-sm btn-ghost" data-scr-slot-reset="${team.id}" style="height:26px;padding:0 6px;font-size:11px;" title="Reset Slot ${team.slot} to blank">↺</button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      ` : ''}
+
+      <!-- Drawer 2: Points Table Upload -->
+      ${scrimsDrawer === 'table' ? `
+        <div class="scr-drawer">
+          <div class="scr-drawer-head">
+            <div class="scr-drawer-title">Points Table Upload <span style="font-size:11.5px;font-weight:500;color:var(--ui-text-muted);">${ptCount} uploaded</span></div>
+            <button type="button" class="btn btn-sm btn-ghost" id="scr-table-close">Close</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px;">
+            <div class="field" style="flex:1;min-width:160px;">
+              <label>Table Label</label>
+              <input class="input" id="scr-upload-label" type="text" maxlength="48" value="${escapeHtml(scrimsUploadLabelDraft)}" placeholder="MATCH 1" />
+            </div>
+            <div style="display:flex;gap:4px;">
+              ${['MATCH 1', 'MATCH 2', 'MATCH 3', 'MATCH 4', 'OVERALL'].map((lbl) => `
+                <button type="button" class="btn btn-sm btn-ghost" data-scr-lbl="${lbl}" style="height:30px;padding:0 8px;font-size:11px;">${lbl === 'OVERALL' ? 'Overall' : `M${lbl.slice(-1)}`}</button>
+              `).join('')}
+            </div>
+          </div>
+          <label class="scr-dropzone" id="scr-dropzone" for="scr-file-input">
+            <input type="file" id="scr-file-input" accept="image/png,image/jpeg,image/webp" style="display:none;" />
+            <strong>Drop points table image or click to upload</strong>
+            <span>PNG, JPG, WebP · Auto-framed cleanly on screen</span>
+          </label>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;">
+            <label style="font-size:12px;display:flex;align-items:center;gap:5px;color:var(--ui-text-secondary);cursor:pointer;">
+              <input type="checkbox" id="scr-auto-show" ${scr.autoShowOnUpload !== false ? 'checked' : ''} /> Auto-show after upload
+            </label>
+            <label style="font-size:12px;display:flex;align-items:center;gap:5px;color:var(--ui-text-secondary);cursor:pointer;">
+              <input type="checkbox" id="scr-hide-sb" ${scr.hideSideBoardWhenShown !== false ? 'checked' : ''} /> Hide Side Board when shown
+            </label>
+          </div>
+          ${ptCount ? `
+            <div class="scr-gallery">
+              ${scr.tables.map((tbl) => {
+                const isSel = activePt && activePt.id === tbl.id;
+                const showingNow = isSel && Boolean(l.scrimsTable);
+                return `
+                  <div class="scr-pt-item ${isSel ? 'is-active' : ''}">
+                    <div class="scr-pt-thumb" data-scr-show-pt="${escapeHtml(tbl.id)}" title="Click to show/hide ${escapeHtml(tbl.label)}">
+                      <img src="${escapeHtml(tbl.url)}" alt="${escapeHtml(tbl.label)}" />
+                      ${showingNow ? `<span class="scr-pt-live-pill">LIVE</span>` : ''}
+                    </div>
+                    <div class="scr-pt-meta">
+                      <span class="scr-pt-name">${escapeHtml(tbl.label)}</span>
+                      <button type="button" class="btn btn-sm btn-ghost" data-scr-del-pt="${escapeHtml(tbl.id)}" style="height:22px;padding:0 5px;font-size:11px;color:#ff6a79;">✕</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+        </div>
+      ` : ''}
+
+      <!-- Drawer 3: Dedicated Separate Scrims Overlay Editor -->
+      ${scrimsDrawer === 'overlay' ? `
+        <div class="scr-drawer">
+          <div class="scr-drawer-head">
+            <div class="scr-drawer-title">Scrims Overlay Editor <span style="font-size:11.5px;font-weight:500;color:var(--ui-text-muted);">Live updates to /overlay?mode=scrims</span></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <a class="btn btn-sm" href="/overlay?mode=scrims" target="_blank" rel="noopener">Open Scrims ↗</a>
+              <button type="button" class="btn btn-sm" id="scr-copy-url">Copy Scrims URL</button>
+              <button type="button" class="btn btn-sm btn-ghost" id="scr-overlay-close">Close</button>
+            </div>
+          </div>
+
+          <div class="scr-ov-grid">
+            <!-- Card A: Scrims Normal Side Table -->
+            <div class="scr-ov-card">
+              <div class="scr-ov-card-head">
+                <span>Scrims Normal Side Table</span>
+                <button type="button" class="btn btn-sm ${l.sideBoard ? 'btn-live' : ''}" data-scr-layer="sideBoard" style="height:24px;padding:0 8px;font-size:11px;">${l.sideBoard ? 'ON' : 'OFF'}</button>
+              </div>
+              <div class="grid-2" style="gap:8px;">
+                <div class="field">
+                  <label>Position</label>
+                  <select class="select" id="scr-ov-sb-pos">
+                    <option value="right" ${ov.sideBoardPosition !== 'left' ? 'selected' : ''}>Right Side</option>
+                    <option value="left" ${ov.sideBoardPosition === 'left' ? 'selected' : ''}>Left Side</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Scrims Style</label>
+                  <select class="select" id="scr-ov-sb-style">
+                    <option value="normal" ${scr.sideBoardStyle !== 'compact' ? 'selected' : ''}>Normal (Squad Name)</option>
+                    <option value="compact" ${scr.sideBoardStyle === 'compact' ? 'selected' : ''}>Compact (Tag Only)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Width: <strong id="scr-sb-w-val">${ov.sideBoardWidth || 318}px</strong></label>
+                  <input type="range" id="scr-ov-sb-w" min="220" max="560" step="4" value="${ov.sideBoardWidth || 318}" />
+                </div>
+                <div class="field">
+                  <label>Scale: <strong id="scr-sb-s-val">${Math.round((Number(ov.boardScale) || 1) * 100)}%</strong></label>
+                  <input type="range" id="scr-ov-sb-s" min="70" max="130" step="5" value="${Math.round((Number(ov.boardScale) || 1) * 100)}" />
+                </div>
+                <div class="field" style="grid-column:1 / -1;">
+                  <label>Height: <strong id="scr-sb-h-val">${ov.sideBoardHeight >= 340 ? `${ov.sideBoardHeight}px` : 'Auto'}</strong></label>
+                  <input type="range" id="scr-ov-sb-h" min="0" max="880" step="10" value="${ov.sideBoardHeight >= 340 ? ov.sideBoardHeight : 0}" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Card B: Points Table Frame -->
+            <div class="scr-ov-card">
+              <div class="scr-ov-card-head">
+                <span>Points Table Broadcast Frame</span>
+                <button type="button" class="btn btn-sm ${isPtLive ? 'btn-live' : ''}" id="scr-ov-pt-tog" style="height:24px;padding:0 8px;font-size:11px;" ${!activePt ? 'disabled' : ''}>${isPtLive ? 'ON' : 'OFF'}</button>
+              </div>
+              <div class="grid-2" style="gap:8px;">
+                <div class="field">
+                  <label>Mode</label>
+                  <div style="display:flex;gap:5px;">
+                    <button type="button" class="btn btn-sm ${scr.displayMode !== 'fullscreen' ? 'btn-primary' : ''}" id="scr-mode-side" style="flex:1;">Side</button>
+                    <button type="button" class="btn btn-sm ${scr.displayMode === 'fullscreen' ? 'btn-primary' : ''}" id="scr-mode-full" style="flex:1;">Full</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label>Side &amp; Fit</label>
+                  <div style="display:flex;gap:5px;">
+                    <select class="select" id="scr-side-pos" ${scr.displayMode === 'fullscreen' ? 'disabled' : ''}>
+                      <option value="right" ${scr.sidePosition !== 'left' ? 'selected' : ''}>Right</option>
+                      <option value="left" ${scr.sidePosition === 'left' ? 'selected' : ''}>Left</option>
+                    </select>
+                    <select class="select" id="scr-img-fit">
+                      <option value="contain" ${scr.imageFit !== 'cover' ? 'selected' : ''}>Contain</option>
+                      <option value="cover" ${scr.imageFit === 'cover' ? 'selected' : ''}>Cover</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="field">
+                  <label>Width: <strong id="scr-w-val">${scr.sideWidth || 540}px</strong></label>
+                  <input type="range" id="scr-width" min="340" max="860" step="10" value="${scr.sideWidth || 540}" ${scr.displayMode === 'fullscreen' ? 'disabled' : ''} />
+                </div>
+                <div class="field">
+                  <label>Height: <strong id="scr-h-val">${scr.sideHeight || 680}px</strong></label>
+                  <input type="range" id="scr-height" min="360" max="920" step="10" value="${scr.sideHeight || 680}" ${scr.displayMode === 'fullscreen' ? 'disabled' : ''} />
+                </div>
+                <div class="field" style="grid-column:1 / -1;">
+                  <label>Accent Color</label>
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <input type="color" id="scr-accent" value="${escapeHtml(scr.accentColor || '#ffaa00')}" style="width:38px;height:28px;padding:2px;border-radius:6px;border:1px solid var(--ui-border);background:var(--ui-surface);cursor:pointer;" />
+                    <div class="scr-swatches">
+                      ${accentSwatches.map((hex) => `
+                        <button type="button" class="scr-swatch ${(scr.accentColor || '').toLowerCase() === hex ? 'active' : ''}" data-scr-swatch="${hex}" style="background:${hex};"></button>
+                      `).join('')}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Card C: Top Match Bar & Ticker -->
+            <div class="scr-ov-card">
+              <div class="scr-ov-card-head">
+                <span>Top Match Bar &amp; Ticker</span>
+                <div style="display:flex;gap:5px;">
+                  <button type="button" class="btn btn-sm ${l.topBar ? 'btn-live' : ''}" data-scr-layer="topBar" style="height:24px;padding:0 8px;font-size:11px;">Bar ${l.topBar ? 'ON' : 'OFF'}</button>
+                  <button type="button" class="btn btn-sm ${l.ticker ? 'btn-live' : ''}" data-scr-layer="ticker" style="height:24px;padding:0 8px;font-size:11px;">Ticker ${l.ticker ? 'ON' : 'OFF'}</button>
+                </div>
+              </div>
+              <div class="grid-2" style="gap:8px;">
+                <div class="field">
+                  <label>Bar Position</label>
+                  <select class="select" id="scr-ov-tb-mode">
+                    <option value="auto" ${tb.positionMode !== 'manual' ? 'selected' : ''}>Auto Center</option>
+                    <option value="manual" ${tb.positionMode === 'manual' ? 'selected' : ''}>Manual</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Bar Scale: <strong id="scr-tb-s-val">${Math.round((Number(tb.scale) || 1) * 100)}%</strong></label>
+                  <input type="range" id="scr-ov-tb-s" min="65" max="135" step="5" value="${Math.round((Number(tb.scale) || 1) * 100)}" />
+                </div>
+                <div class="field">
+                  <label>Bar Height: <strong id="scr-tb-h-val">${tb.height || 68}px</strong></label>
+                  <input type="range" id="scr-ov-tb-h" min="44" max="116" step="2" value="${tb.height || 68}" />
+                </div>
+                <div class="field">
+                  <label>Ticker Font: <strong id="scr-tk-f-val">${tk.fontSize || 19}px</strong></label>
+                  <input type="range" id="scr-ov-tk-f" min="12" max="36" step="1" value="${tk.fontSize || 19}" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Card D: Separate Scrims Branding Board, Theme Palette & Cam (C) -->
+            <div class="scr-ov-card">
+              <div class="scr-ov-card-head">
+                <span>Scrims Branding Board &amp; Theme</span>
+                <div style="display:flex;gap:5px;">
+                  <button type="button" class="btn btn-sm ${scr.showBrandBoard !== false ? 'btn-live' : ''}" id="scr-brand-tog" style="height:24px;padding:0 8px;font-size:11px;">Board ${scr.showBrandBoard !== false ? 'ON' : 'OFF'}</button>
+                  <button type="button" class="btn btn-sm ${l.facecam ? 'btn-live' : ''}" data-scr-layer="facecam" style="height:24px;padding:0 8px;font-size:11px;">Cam ${l.facecam ? 'ON' : 'OFF'}</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Scrims Color Palette <span style="font-size:10px;color:var(--ui-text-muted);">(separate from Tournament)</span></label>
+                <div class="pal-grid">
+                  ${BROADCAST_PALETTES.map((p) => `
+                    <button type="button" class="pal-chip ${(scr.paletteId || 'gold-amber') === p.id ? 'active' : ''}" data-scr-pal="${p.id}" style="--p-acc:${p.accent};">
+                      <span class="pal-dots"><i style="background:${p.rankBg};"></i><i style="background:${p.accent};"></i></span>
+                      <span class="pal-chip-name">${escapeHtml(p.name)}</span>
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="scr-brand-up-row">
+                <div class="scr-brand-up-box">
+                  ${sanitizeMediaUrl(scr.logoUrl)
+                    ? `<img class="scr-brand-up-thumb" src="${escapeHtml(sanitizeMediaUrl(scr.logoUrl))}" alt="" style="object-fit:contain;padding:2px;" />`
+                    : `<div class="scr-brand-up-thumb">LOGO</div>`}
+                  <div style="display:flex;flex-direction:column;gap:3px;min-width:0;flex:1;">
+                    <span style="font-size:10.5px;font-weight:700;color:var(--ui-text);">Scrims Logo</span>
+                    <div style="display:flex;gap:4px;">
+                      <label class="btn btn-sm" style="height:22px;padding:0 7px;font-size:10px;cursor:pointer;">Upload<input type="file" id="scr-brand-logo-file" accept="image/png,image/jpeg,image/webp" style="display:none;" /></label>
+                      ${scr.logoUrl ? `<button type="button" class="btn btn-sm btn-ghost" id="scr-brand-logo-del" style="height:22px;padding:0 5px;font-size:10px;color:#ff6a79;">✕</button>` : ''}
+                    </div>
+                  </div>
+                </div>
+                <div class="scr-brand-up-box">
+                  ${sanitizeMediaUrl(scr.brandBannerUrl)
+                    ? `<img class="scr-brand-up-thumb" src="${escapeHtml(sanitizeMediaUrl(scr.brandBannerUrl))}" alt="" />`
+                    : `<div class="scr-brand-up-thumb">BG</div>`}
+                  <div style="display:flex;flex-direction:column;gap:3px;min-width:0;flex:1;">
+                    <span style="font-size:10.5px;font-weight:700;color:var(--ui-text);">Board Banner</span>
+                    <div style="display:flex;gap:4px;">
+                      <label class="btn btn-sm" style="height:22px;padding:0 7px;font-size:10px;cursor:pointer;">Upload<input type="file" id="scr-brand-bg-file" accept="image/png,image/jpeg,image/webp" style="display:none;" /></label>
+                      ${scr.brandBannerUrl ? `<button type="button" class="btn btn-sm btn-ghost" id="scr-brand-bg-del" style="height:22px;padding:0 5px;font-size:10px;color:#ff6a79;">✕</button>` : ''}
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="scr-preset-chips">
+                ${tierPresets.map((p) => `
+                  <button type="button" class="scr-chip ${scr.lobbyTag === p.tag ? 'active' : ''}" data-scr-tier="${escapeHtml(p.tag)}" data-scr-name="${escapeHtml(p.name)}" data-scr-accent="${p.accent}">${escapeHtml(p.tag)}</button>
+                `).join('')}
+              </div>
+              <div class="grid-2" style="gap:8px;">
+                <div class="field">
+                  <label>Lobby Name</label>
+                  <input class="input" id="scr-lobby-name" type="text" maxlength="60" value="${escapeHtml(scr.lobbyName || '')}" />
+                </div>
+                <div class="field">
+                  <label>Badge Tag</label>
+                  <input class="input" id="scr-lobby-tag" type="text" maxlength="28" value="${escapeHtml(scr.lobbyTag || '')}" />
+                </div>
+                <div class="field">
+                  <label>Board Corner</label>
+                  <select class="select" id="scr-brand-pos">
+                    <option value="bottom-left" ${scr.brandBoardPos === 'bottom-left' ? 'selected' : ''}>Bottom Left</option>
+                    <option value="bottom-right" ${scr.brandBoardPos === 'bottom-right' ? 'selected' : ''}>Bottom Right</option>
+                    <option value="top-left" ${scr.brandBoardPos === 'top-left' ? 'selected' : ''}>Top Left</option>
+                    <option value="top-right" ${scr.brandBoardPos === 'top-right' ? 'selected' : ''}>Top Right</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Footer Handle</label>
+                  <input class="input" id="scr-footer-text" type="text" maxlength="90" value="${escapeHtml(scr.footerText || '')}" placeholder="@channelname" />
+                </div>
+                <div class="field" style="grid-column:1 / -1;">
+                  <label>Cam Size: <strong id="scr-fc-s-val">${fc.width || 200}×${fc.height || 200}</strong></label>
+                  <input type="range" id="scr-ov-fc-s" min="120" max="420" step="10" value="${fc.width || 200}" />
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--ui-border);">
+                <button type="button" class="btn btn-sm" id="scr-revive-all">Revive All</button>
+                <button type="button" class="btn btn-sm btn-danger" id="scr-clear-lobby">${confirmClearLobby ? 'Confirm Clear All?' : 'Clear Tables &amp; Reset'}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ` : ''}
+
+      <!-- ULTRA-SIMPLE SINGLE-LINE LIVE LIST (ALL 12 TEAMS FIT ON 1 SCREEN) -->
+      <div class="scr-board-head">
+        <div style="font-size:12px;font-weight:700;color:var(--ui-text-secondary);">
+          Alive (${aliveEntries.length})
+          <span style="font-weight:500;color:var(--ui-text-muted);margin-left:6px;">Click logo to upload · Tap <strong>⋯</strong> for Knock / Spec / Edit</span>
+        </div>
+        <div style="display:flex;gap:5px;align-items:center;">
+          <button type="button" class="scr-chip ${scrimsSortBy === 'slot' ? 'active' : ''}" data-scr-sort="slot">Slot</button>
+          <button type="button" class="scr-chip ${scrimsSortBy === 'kills' ? 'active' : ''}" data-scr-sort="kills">Kills</button>
+        </div>
+      </div>
+
+      ${aliveEntries.length ? `
+        <div class="scr-list">
+          ${aliveEntries.map(({ team, stats }) => {
+            const isSpecOn = Boolean(l.spectateCard && ov.spectateCard?.teamId === team.id);
+            const isOpen = scrimsExpandedTeamId === team.id;
+            const aliveCls = stats.alive <= 1 ? 'is-low' : (stats.knocked > 0 ? 'has-knock' : '');
+            return `
+              <div class="scr-row-wrap ${isSpecOn ? 'is-spec' : ''}" style="--tc-color:${escapeHtml(team.color || '#ffaa00')}">
+                <div class="scr-row">
+                  <div class="scr-row-id">
+                    <span class="scr-slot-num-badge">${team.slot}</span>
+                    <button type="button" class="scr-logo-btn ${team.logoUrl ? 'has-logo' : ''}" data-scr-logo-up="${team.id}" title="Click to upload/change logo">
+                      ${logoThumbHtml(team)}
+                    </button>
+                    <div class="scr-tc-names">
+                      <span class="scr-tc-name" title="${escapeHtml(team.name)}">${escapeHtml(team.name)}</span>
+                      <span class="scr-tc-meta">${escapeHtml(team.tag)} · ${stats.totalPts} pts${stats.knocked ? ` · <span style="color:#ffb547;">${stats.knocked} knock</span>` : ''}${isSpecOn ? ' · <span style="color:#10d98c;">SPEC</span>' : ''}</span>
+                    </div>
+                  </div>
+
+                  <div class="scr-alive-pill" title="Alive players (− / +)">
+                    <button type="button" data-scr-alive="${team.id}:-1" aria-label="Minus 1 alive">−</button>
+                    <span class="scr-alive-num ${aliveCls}">${stats.alive}/4</span>
+                    <button type="button" data-scr-alive="${team.id}:1" aria-label="Plus 1 alive">+</button>
+                  </div>
+
+                  <div class="scr-kill-pill" title="Team kills">
+                    <button type="button" class="scr-kp-minus" data-scr-tkill="${team.id}:-1" aria-label="Undo kill">−</button>
+                    <button type="button" class="scr-kp-plus" data-scr-tkill="${team.id}:1" aria-label="Add 1 kill">+ ${stats.kills}</button>
+                  </div>
+
+                  <div class="scr-row-btns">
+                    ${showWinInline ? `<button type="button" class="btn btn-primary scr-out-btn" data-scr-win="${team.id}">WIN ★</button>` : ''}
+                    <button type="button" class="btn btn-danger scr-out-btn" data-scr-wipe="${team.id}">OUT</button>
+                  </div>
+
+                  <button type="button" class="btn btn-ghost scr-more-btn" data-scr-more="${team.id}" title="More options">${isOpen ? '▴' : '⋯'}</button>
+                </div>
+
+                ${isOpen ? `
+                  <div class="scr-more-row">
+                    <div class="scr-bars-mini" title="Click bar: Alive → Knock → Out">
+                      ${(team.players || []).map((p, idx) => `<button type="button" class="scr-bar-btn ${escapeHtml(p.status || 'alive')}" data-scr-pcycle="${team.id}:${p.id}" aria-label="P${idx + 1}"></button>`).join('')}
+                    </div>
+                    <button type="button" class="btn btn-sm" data-scr-knock="${team.id}">Knock</button>
+                    <button type="button" class="btn btn-sm ${isSpecOn ? 'btn-live' : ''}" data-scr-spec="${team.id}">${isSpecOn ? 'Spec ON' : 'Spectate'}</button>
+                    ${!showWinInline ? `<button type="button" class="btn btn-sm btn-primary" data-scr-win="${team.id}">Win ★</button>` : ''}
+                    <button type="button" class="btn btn-sm" data-scr-logo-up="${team.id}">${team.logoUrl ? 'Change Logo' : 'Upload Logo'}</button>
+                    ${team.logoUrl ? `<button type="button" class="btn btn-sm btn-ghost" data-scr-logo-del="${team.id}" style="color:#ff6a79;">Remove Logo</button>` : ''}
+                    <button type="button" class="btn btn-sm" data-scr-revive="${team.id}">Revive</button>
+                    <button type="button" class="btn btn-sm btn-danger" data-scr-slot-reset="${team.id}">Reset Slot</button>
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      ` : `
+        <div class="card" style="text-align:center;color:var(--ui-text-secondary);padding:18px 20px;display:flex;flex-direction:column;align-items:center;gap:10px;">
+          <div style="font-size:13px;font-weight:600;color:var(--ui-text);">All squads eliminated — ready for next match</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+            <button type="button" class="btn btn-primary" id="scr-elim-next-match">Revive All &amp; Next Match</button>
+            <button type="button" class="btn" id="scr-elim-revive-only">Revive All Only</button>
+          </div>
+        </div>
+      `}
+
+      ${elimEntries.length ? `
+        <div class="scr-elim-tray">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <div style="font-size:11px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:var(--ui-text-muted);">
+              Eliminated (${elimEntries.length})
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm" id="scr-tray-revive-all" style="height:26px;padding:0 10px;font-size:11px;">Revive All</button>
+              <button type="button" class="btn btn-sm btn-primary" id="scr-tray-next-match" style="height:26px;padding:0 10px;font-size:11px;">Revive &amp; Next Match</button>
+            </div>
+          </div>
+          <div class="scr-elim-grid">
+            ${elimEntries.map(({ team, stats }) => `
+              <div class="scr-elim-chip" style="--tc-color:${escapeHtml(team.color || '#666')}">
+                <span style="font-family:var(--ui-font-mono);font-weight:800;color:var(--ui-text-muted);">${team.placement ? `#${team.placement}` : `S${team.slot}`}</span>
+                <strong>${escapeHtml(team.name)}</strong>
+                <span>${stats.kills}K · ${stats.totalPts}p</span>
+                <button type="button" class="btn btn-sm" data-scr-revive="${team.id}" style="height:22px;padding:0 7px;font-size:10.5px;">Revive</button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+
+  // Shared individual team logo upload input
+  const logoFileInput = el.querySelector('#scr-team-logo-file');
+  logoFileInput?.addEventListener('change', async () => {
+    const file = logoFileInput.files?.[0];
+    logoFileInput.value = '';
+    const tid = scrimsPendingLogoTeamId;
+    scrimsPendingLogoTeamId = '';
+    if (!file || !tid) return;
+    const team = workState.teams.find((x) => x.id === tid);
+    if (!team) return;
+    const uploaded = await uploadMediaFile(file, { allowVideo: false });
+    if (!uploaded?.url) return;
+    const prev = team.logoUrl;
+    team.logoUrl = uploaded.url;
+    if (prev && prev !== uploaded.url) deleteMediaFile(prev);
+    commitChange();
+    toast(`${team.tag} logo updated!`, 'ok');
+  });
+
+  el.querySelectorAll('[data-scr-logo-up]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      scrimsPendingLogoTeamId = btn.dataset.scrLogoUp;
+      logoFileInput?.click();
+    });
+  });
+
+  el.querySelectorAll('[data-scr-logo-del]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const team = workState.teams.find((x) => x.id === btn.dataset.scrLogoDel);
+      if (!team || !team.logoUrl) return;
+      const prev = team.logoUrl;
+      team.logoUrl = '';
+      deleteMediaFile(prev);
+      commitChange();
+      toast(`${team.tag} logo removed`, 'info');
+    });
+  });
+
+  // Drawer Toggles
+  el.querySelector('#scr-open-review')?.addEventListener('click', () => {
+    scrimsDrawer = scrimsDrawer === 'review' ? '' : 'review';
+    renderScrimsPanel();
+  });
+  el.querySelector('#scr-open-slots')?.addEventListener('click', () => {
+    scrimsDrawer = scrimsDrawer === 'slots' ? '' : 'slots';
+    renderScrimsPanel();
+  });
+  el.querySelector('#scr-open-table')?.addEventListener('click', () => {
+    scrimsDrawer = scrimsDrawer === 'table' ? '' : 'table';
+    renderScrimsPanel();
+  });
+  el.querySelector('#scr-open-overlay')?.addEventListener('click', () => {
+    scrimsDrawer = scrimsDrawer === 'overlay' ? '' : 'overlay';
+    renderScrimsPanel();
+  });
+  el.querySelector('#scr-review-close')?.addEventListener('click', () => { scrimsDrawer = ''; renderScrimsPanel(); });
+  el.querySelector('#scr-slot-close')?.addEventListener('click', () => { scrimsDrawer = ''; renderScrimsPanel(); });
+  el.querySelector('#scr-table-close')?.addEventListener('click', () => { scrimsDrawer = ''; renderScrimsPanel(); });
+  el.querySelector('#scr-overlay-close')?.addEventListener('click', () => { scrimsDrawer = ''; renderScrimsPanel(); });
+
+  // Teams Review Drawer Listeners
+  el.querySelectorAll('[data-scr-rev-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      scrimsReviewFilter = btn.dataset.scrRevFilter || 'all';
+      renderScrimsPanel();
+    });
+  });
+  el.querySelectorAll('[data-scr-rev-sort]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      scrimsReviewSort = btn.dataset.scrRevSort || 'standings';
+      renderScrimsPanel();
+    });
+  });
+  el.querySelector('#scr-rev-undo')?.addEventListener('click', () => sync.undo());
+  el.querySelector('#scr-rev-autofix')?.addEventListener('click', () => {
+    const fixed = autoFixScrimsPlacements();
+    if (!fixed) {
+      toast('Placements already look clean!', 'info');
+      return;
+    }
+    commitChange();
+    toast(`Auto-fixed ${fixed} placement${fixed > 1 ? 's' : ''}!`, 'ok');
+  });
+  el.querySelector('#scr-rev-copy')?.addEventListener('click', () => {
+    copyText(buildScrimsReviewSummaryText(allEntries, scr, m), 'Match summary copied!');
+  });
+  el.querySelector('#scr-rev-verify')?.addEventListener('click', () => {
+    if (reviewData.scoreIssueCount > 0) {
+      toast('Fix score issues (or click Auto-Fix #) first', 'err');
+      return;
+    }
+    scrimsReviewVerifiedMatch = scrimsReviewVerifiedMatch === currentMatchNum ? 0 : currentMatchNum;
+    renderScrimsPanel();
+    toast(scrimsReviewVerifiedMatch ? `Match ${currentMatchNum} marked reviewed!` : 'Review mark cleared', 'ok');
+  });
+  el.querySelector('#scr-rev-next')?.addEventListener('click', () => {
+    el.querySelector('#scr-next-match')?.click();
+  });
+  el.querySelectorAll('[data-scr-rev-status]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const team = workState.teams.find((x) => x.id === btn.dataset.scrRevStatus);
+      if (!team) return;
+      const isElim = (team.players || []).every((p) => p.status === 'eliminated');
+      if (isElim) {
+        (team.players || []).forEach((p) => { p.status = 'alive'; });
+        team.placement = 0;
+        team.booyah = false;
+        team.eliminatedAt = null;
+        commitChange();
+        toast(`${team.tag} revived`, 'ok');
+      } else {
+        scrimsWipeTeam(team);
+      }
+    });
+  });
+  el.querySelectorAll('[data-scr-rev-place]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const team = workState.teams.find((x) => x.id === sel.dataset.scrRevPlace);
+      if (!team) return;
+      const nextP = Math.max(0, Math.min(maxSlots, Number(sel.value) || 0));
+      if (nextP === 1) {
+        workState.teams.forEach((x) => {
+          if (x.id !== team.id && Number(x.placement) === 1) { x.placement = 0; x.booyah = false; }
+        });
+        team.booyah = true;
+      } else {
+        team.booyah = false;
+      }
+      team.placement = nextP;
+      scrimsReviewVerifiedMatch = 0;
+      commitChange();
+    });
+  });
+  el.querySelectorAll('[data-scr-rev-kills]').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      const team = workState.teams.find((x) => x.id === inp.dataset.scrRevKills);
+      if (!team) return;
+      if (setTeamKillsExact(team, inp.value)) {
+        scrimsReviewVerifiedMatch = 0;
+        commitChange();
+      } else {
+        renderScrimsPanel();
+      }
+    });
+  });
+  el.querySelectorAll('[data-scr-rev-treset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tid = btn.dataset.scrRevTreset;
+      const key = `scr-rs-${tid}`;
+      const team = workState.teams.find((x) => x.id === tid);
+      if (!team) return;
+      if (pendingResetAction !== key) {
+        armPendingReset(key, renderScrimsPanel, `Click OK? to reset ${team.tag}'s score & status (keeps name & logo)`);
+        return;
+      }
+      clearPendingReset();
+      team.placement = 0;
+      team.booyah = false;
+      team.eliminatedAt = null;
+      (team.players || []).forEach((p) => { p.status = 'alive'; p.kills = 0; p.damage = 0; p.knocks = 0; });
+      scrimsReviewVerifiedMatch = 0;
+      commitChange();
+      toast(`${team.tag} match score reset`, 'ok');
+    });
+  });
+
+  // Sort Chips
+  el.querySelectorAll('[data-scr-sort]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      scrimsSortBy = btn.dataset.scrSort === 'kills' ? 'kills' : 'slot';
+      renderScrimsPanel();
+    });
+  });
+
+  // Inline ⋯ expand toggle
+  el.querySelectorAll('[data-scr-more]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tid = btn.dataset.scrMore;
+      scrimsExpandedTeamId = scrimsExpandedTeamId === tid ? '' : tid;
+      renderScrimsPanel();
+    });
+  });
+
+  // On-Air Quick Toggles
+  const togglePointsTable = () => {
+    const s = ensureScrimsObj();
+    if (!s.tables.length) {
+      scrimsDrawer = 'table';
+      renderScrimsPanel();
+      toast('Upload a points table image first', 'info');
+      return;
+    }
+    if (!s.activeTableId) s.activeTableId = s.tables[0].id;
+    ov.activeScene = '';
+    ov.layers.scrimsTable = !ov.layers.scrimsTable;
+    commitChange();
+    toast(ov.layers.scrimsTable ? 'Points Table LIVE' : 'Points Table hidden', ov.layers.scrimsTable ? 'ok' : 'info');
+  };
+  el.querySelector('#scr-tog-pt')?.addEventListener('click', togglePointsTable);
+  el.querySelector('#scr-ov-pt-tog')?.addEventListener('click', togglePointsTable);
+
+  el.querySelectorAll('[data-scr-layer]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const k = btn.dataset.scrLayer;
+      ov.activeScene = '';
+      ov.layers[k] = !ov.layers[k];
+      commitChange();
+    });
+  });
+
+  el.querySelector('#scr-match-num')?.addEventListener('change', (e) => {
+    workState.match.number = Math.max(1, Math.min(99, Number(e.target.value) || 1));
+    scrimsUploadLabelDraft = `MATCH ${workState.match.number}`;
+    commitChange();
+  });
+  el.querySelector('#scr-map')?.addEventListener('change', (e) => {
+    workState.match.map = e.target.value;
+    commitChange({ reRender: false });
+  });
+  const resetScrimsForNextMatch = () => {
+    clearPendingReset();
+    workState.match.number = Math.min(99, (Number(workState.match.number) || 1) + 1);
+    workState.match.phase = 'LIVE';
+    scrimsUploadLabelDraft = `MATCH ${workState.match.number}`;
+    scrimsReviewVerifiedMatch = 0;
+    ov.layers.booyah = false;
+    (workState.teams || []).forEach((team) => {
+      team.placement = 0;
+      team.booyah = false;
+      team.eliminatedAt = null;
+      (team.players || []).forEach((p) => {
+        p.status = 'alive';
+        p.kills = 0;
+        p.damage = 0;
+        p.knocks = 0;
+      });
+    });
+    commitChange();
+    toast(`MATCH ${workState.match.number} ready — all squads revived & reset!`, 'ok');
+  };
+
+  const reviveAllScrimsTeams = () => {
+    (workState.teams || []).forEach((team) => {
+      team.placement = 0;
+      team.booyah = false;
+      team.eliminatedAt = null;
+      (team.players || []).forEach((p) => { p.status = 'alive'; });
+    });
+    commitChange();
+    toast('All teams revived', 'ok');
+  };
+
+  el.querySelector('#scr-next-match')?.addEventListener('click', () => {
+    if (aliveEntries.length > 0 && pendingResetAction !== 'scrims-next') {
+      armPendingReset('scrims-next', renderScrimsPanel, 'Click again to reset scores & move to next match');
+      return;
+    }
+    resetScrimsForNextMatch();
+  });
+  el.querySelector('#scr-elim-next-match')?.addEventListener('click', resetScrimsForNextMatch);
+  el.querySelector('#scr-tray-next-match')?.addEventListener('click', resetScrimsForNextMatch);
+  el.querySelector('#scr-elim-revive-only')?.addEventListener('click', reviveAllScrimsTeams);
+  el.querySelector('#scr-tray-revive-all')?.addEventListener('click', reviveAllScrimsTeams);
+
+  // Teams & Logos Drawer: Reset Scores, Reset All 12 Blank, Per-Slot Reset & Inline Edit
+  el.querySelector('#scr-reset-scores')?.addEventListener('click', async () => {
+    if (pendingResetAction !== 'scrims-scores') {
+      armPendingReset('scrims-scores', renderScrimsPanel, 'Click again within 5s to reset all scores (names & logos kept)');
+      return;
+    }
+    const ok = await runTeamReset('scores', { clearHistory: false });
+    if (ok) toast('Scores reset — team names & logos kept', 'ok');
+  });
+  el.querySelector('#scr-reset-blank')?.addEventListener('click', async () => {
+    if (pendingResetAction !== 'scrims-blank') {
+      armPendingReset('scrims-blank', renderScrimsPanel, 'Click again within 5s to reset all 12 Scrims teams to blank');
+      return;
+    }
+    const ok = await runTeamReset('blank', { clearHistory: false });
+    if (ok) {
+      slotListDraftText = '';
+      toast('All 12 teams reset to blank slots!', 'ok');
+    }
+  });
+  el.querySelectorAll('[data-scr-slot-reset]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const tid = btn.dataset.scrSlotReset;
+      const key = `scr-s-${tid}`;
+      const team = workState.teams.find((x) => x.id === tid);
+      if (!team) return;
+      if (pendingResetAction !== key) {
+        armPendingReset(key, renderScrimsPanel, `Click Reset Slot again to clear Slot ${team.slot} (${team.tag})`);
+        return;
+      }
+      const ok = await runTeamReset('single', { teamId: tid });
+      if (ok) toast(`Slot ${team.slot} reset to blank`, 'ok');
+    });
+  });
+
+  el.querySelectorAll('[data-scr-edit-name]').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      const team = workState.teams.find((x) => x.id === inp.dataset.scrEditName);
+      if (!team) return;
+      const v = inp.value.trim();
+      if (!v) return;
+      team.name = v.slice(0, 36);
+      commitChange();
+    });
+  });
+  el.querySelectorAll('[data-scr-edit-tag]').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      const team = workState.teams.find((x) => x.id === inp.dataset.scrEditTag);
+      if (!team) return;
+      const v = inp.value.trim().toUpperCase().slice(0, 4);
+      if (!v) return;
+      team.tag = v;
+      commitChange();
+    });
+  });
+
+  // Slot List Paste Listeners
+  const slotInput = el.querySelector('#scr-slot-input');
+  const slotPreview = el.querySelector('#scr-slot-preview');
+  const slotCount = el.querySelector('#scr-slot-count');
+  const refreshSlotPreview = () => {
+    const parsed = parseSlotListText(slotListDraftText);
+    if (slotPreview) slotPreview.innerHTML = renderSlotPreviewMarkup(parsed);
+    if (slotCount) slotCount.textContent = parsed.length ? `${parsed.length} parsed` : 'Click any logo box to upload PNG/JPG';
+  };
+  slotInput?.addEventListener('input', () => {
+    slotListDraftText = slotInput.value;
+    refreshSlotPreview();
+  });
+  el.querySelector('#scr-slot-load-cur')?.addEventListener('click', () => {
+    slotListDraftText = formatCurrentTeamsAsSlotList();
+    if (slotInput) slotInput.value = slotListDraftText;
+    refreshSlotPreview();
+  });
+  el.querySelector('#scr-slot-reset-scores')?.addEventListener('change', (e) => { slotListResetScores = e.target.checked; });
+  el.querySelector('#scr-slot-clear-logos')?.addEventListener('change', (e) => { slotListClearLogos = e.target.checked; });
+  el.querySelector('#scr-slot-apply')?.addEventListener('click', () => {
+    const parsed = parseSlotListText(slotInput?.value ?? slotListDraftText);
+    if (!parsed.length) {
+      toast('Paste a slot list first (e.g. 1.DARK REIGN)', 'err');
+      return;
+    }
+    const count = applySlotListToTeams(parsed, { resetScores: slotListResetScores, clearLogos: slotListClearLogos });
+    toast(`Set ${count} teams directly from slot list!`, 'ok');
+  });
+
+  // Points Table Drawer Listeners
+  const lblInput = el.querySelector('#scr-upload-label');
+  lblInput?.addEventListener('input', () => { scrimsUploadLabelDraft = lblInput.value; });
+  el.querySelectorAll('[data-scr-lbl]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      scrimsUploadLabelDraft = btn.dataset.scrLbl;
+      if (lblInput) lblInput.value = scrimsUploadLabelDraft;
+    });
+  });
+
+  const handleScrimsFile = async (file) => {
+    if (!file) return;
+    const uploaded = await uploadMediaFile(file, { allowVideo: false });
+    if (!uploaded || !uploaded.url) return;
+    const s = ensureScrimsObj();
+    const label = (lblInput?.value || scrimsUploadLabelDraft || `MATCH ${s.tables.length + 1}`).trim().slice(0, 48);
+    const id = `pt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    s.tables.unshift({ id, label, url: uploaded.url, uploadedAt: Date.now() });
+    s.activeTableId = id;
+    s.matchLabel = label;
+    if (s.autoShowOnUpload !== false) {
+      ov.activeScene = '';
+      ov.layers.scrimsTable = true;
+    }
+    const nextNum = s.tables.length + 1;
+    scrimsUploadLabelDraft = nextNum <= 6 ? `MATCH ${nextNum}` : 'OVERALL';
+    commitChange();
+    toast(s.autoShowOnUpload !== false ? `${label} uploaded & LIVE!` : `${label} uploaded`, 'ok');
+  };
+
+  const fileInput = el.querySelector('#scr-file-input');
+  fileInput?.addEventListener('change', async () => {
+    const f = fileInput.files?.[0];
+    fileInput.value = '';
+    if (f) await handleScrimsFile(f);
+  });
+
+  const dropzone = el.querySelector('#scr-dropzone');
+  if (dropzone) {
+    ['dragenter', 'dragover'].forEach((ev) => {
+      dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add('is-dragover'); });
+    });
+    ['dragleave', 'drop'].forEach((ev) => {
+      dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove('is-dragover'); });
+    });
+    dropzone.addEventListener('drop', async (e) => {
+      const f = e.dataTransfer?.files?.[0];
+      if (f) await handleScrimsFile(f);
+    });
+  }
+
+  el.querySelector('#scr-auto-show')?.addEventListener('change', (e) => {
+    ensureScrimsObj().autoShowOnUpload = e.target.checked;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#scr-hide-sb')?.addEventListener('change', (e) => {
+    ensureScrimsObj().hideSideBoardWhenShown = e.target.checked;
+    commitChange({ reRender: false });
+  });
+  el.querySelectorAll('[data-scr-show-pt]').forEach((node) => {
+    node.addEventListener('click', () => {
+      const s = ensureScrimsObj();
+      const id = node.dataset.scrShowPt;
+      const tbl = s.tables.find((t) => t.id === id);
+      if (!tbl) return;
+      if (ov.layers.scrimsTable && s.activeTableId === id) {
+        ov.layers.scrimsTable = false;
+      } else {
+        ov.activeScene = '';
+        s.activeTableId = id;
+        s.matchLabel = tbl.label;
+        ov.layers.scrimsTable = true;
+      }
+      commitChange();
+    });
+  });
+  el.querySelectorAll('[data-scr-del-pt]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const s = ensureScrimsObj();
+      const id = btn.dataset.scrDelPt;
+      const idx = s.tables.findIndex((t) => t.id === id);
+      if (idx === -1) return;
+      const [removed] = s.tables.splice(idx, 1);
+      if (removed?.url) deleteMediaFile(removed.url);
+      if (s.activeTableId === id) {
+        s.activeTableId = s.tables[0]?.id || '';
+        if (!s.activeTableId) ov.layers.scrimsTable = false;
+      }
+      commitChange();
+      toast('Points table deleted', 'info');
+    });
+  });
+
+  // Dedicated Overlay Edit Drawer Listeners
+  el.querySelector('#scr-copy-url')?.addEventListener('click', () => copyText(`${window.location.origin}/overlay?mode=scrims`));
+
+  el.querySelector('#scr-ov-sb-pos')?.addEventListener('change', (e) => { ov.sideBoardPosition = e.target.value === 'left' ? 'left' : 'right'; commitChange({ reRender: false }); });
+  el.querySelector('#scr-ov-sb-mode')?.addEventListener('change', (e) => { ov.sideBoardMode = e.target.value === 'detailed' ? 'detailed' : 'compact'; commitChange({ reRender: false }); });
+  el.querySelector('#scr-ov-sb-w')?.addEventListener('input', (e) => {
+    const v = Number(e.target.value) || 318;
+    ov.sideBoardWidth = v;
+    const lbl = el.querySelector('#scr-sb-w-val');
+    if (lbl) lbl.textContent = `${v}px`;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#scr-ov-sb-s')?.addEventListener('input', (e) => {
+    const v = Number(e.target.value) || 100;
+    ov.boardScale = Math.round(v) / 100;
+    const lbl = el.querySelector('#scr-sb-s-val');
+    if (lbl) lbl.textContent = `${v}%`;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#scr-ov-sb-h')?.addEventListener('input', (e) => {
+    const v = Number(e.target.value) || 0;
+    ov.sideBoardHeight = v >= 340 ? v : 0;
+    const lbl = el.querySelector('#scr-sb-h-val');
+    if (lbl) lbl.textContent = v >= 340 ? `${v}px` : 'Auto';
+    commitChange({ reRender: false });
+  });
+
+  el.querySelector('#scr-mode-side')?.addEventListener('click', () => { ensureScrimsObj().displayMode = 'side'; commitChange(); });
+  el.querySelector('#scr-mode-full')?.addEventListener('click', () => { ensureScrimsObj().displayMode = 'fullscreen'; commitChange(); });
+  el.querySelector('#scr-side-pos')?.addEventListener('change', (e) => { ensureScrimsObj().sidePosition = e.target.value === 'left' ? 'left' : 'right'; commitChange({ reRender: false }); });
+  el.querySelector('#scr-img-fit')?.addEventListener('change', (e) => { ensureScrimsObj().imageFit = e.target.value === 'cover' ? 'cover' : 'contain'; commitChange({ reRender: false }); });
+  el.querySelector('#scr-width')?.addEventListener('input', (e) => {
+    const val = Number(e.target.value) || 540;
+    ensureScrimsObj().sideWidth = val;
+    const lbl = el.querySelector('#scr-w-val');
+    if (lbl) lbl.textContent = `${val}px`;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#scr-height')?.addEventListener('input', (e) => {
+    const val = Number(e.target.value) || 680;
+    ensureScrimsObj().sideHeight = val;
+    const lbl = el.querySelector('#scr-h-val');
+    if (lbl) lbl.textContent = `${val}px`;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#scr-accent')?.addEventListener('input', (e) => { ensureScrimsObj().accentColor = e.target.value; commitChange({ reRender: false }); });
+  el.querySelectorAll('[data-scr-swatch]').forEach((btn) => {
+    btn.addEventListener('click', () => { ensureScrimsObj().accentColor = btn.dataset.scrSwatch; commitChange(); });
+  });
+
+  el.querySelector('#scr-ov-tb-mode')?.addEventListener('change', (e) => {
+    ov.topBar = { ...tb, positionMode: e.target.value === 'manual' ? 'manual' : 'auto' };
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#scr-ov-tb-s')?.addEventListener('input', (e) => {
+    const v = Number(e.target.value) || 100;
+    ov.topBar = { ...tb, scale: v / 100 };
+    const lbl = el.querySelector('#scr-tb-s-val');
+    if (lbl) lbl.textContent = `${v}%`;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#scr-ov-tb-h')?.addEventListener('input', (e) => {
+    const v = Number(e.target.value) || 68;
+    ov.topBar = { ...tb, height: v };
+    const lbl = el.querySelector('#scr-tb-h-val');
+    if (lbl) lbl.textContent = `${v}px`;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#scr-ov-tk-f')?.addEventListener('input', (e) => {
+    const v = Number(e.target.value) || 19;
+    ov.ticker = { ...tk, fontSize: v };
+    const lbl = el.querySelector('#scr-tk-f-val');
+    if (lbl) lbl.textContent = `${v}px`;
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#scr-ov-fc-s')?.addEventListener('input', (e) => {
+    const v = Number(e.target.value) || 200;
+    ov.facecam = { ...fc, width: v, height: v, size: v };
+    const lbl = el.querySelector('#scr-fc-s-val');
+    if (lbl) lbl.textContent = `${v}×${v}`;
+    commitChange({ reRender: false });
+  });
+
+  el.querySelector('#scr-ov-sb-style')?.addEventListener('change', (e) => {
+    ensureScrimsObj().sideBoardStyle = e.target.value === 'compact' ? 'compact' : 'normal';
+    commitChange({ reRender: false });
+  });
+  el.querySelector('#scr-brand-tog')?.addEventListener('click', () => {
+    const s = ensureScrimsObj();
+    s.showBrandBoard = s.showBrandBoard === false;
+    commitChange();
+  });
+  el.querySelector('#scr-brand-pos')?.addEventListener('change', (e) => {
+    ensureScrimsObj().brandBoardPos = e.target.value;
+    commitChange({ reRender: false });
+  });
+  el.querySelectorAll('[data-scr-pal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const s = ensureScrimsObj();
+      const pal = getBroadcastPalette(btn.dataset.scrPal);
+      s.paletteId = pal.id;
+      s.accentColor = pal.accent;
+      commitChange();
+      toast(`Scrims theme: ${pal.name}`, 'ok');
+    });
+  });
+  el.querySelector('#scr-brand-logo-file')?.addEventListener('change', async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    const uploaded = await uploadMediaFile(f, { allowVideo: false });
+    if (!uploaded?.url) return;
+    const s = ensureScrimsObj();
+    const prev = s.logoUrl;
+    s.logoUrl = uploaded.url;
+    if (prev && prev !== uploaded.url) deleteMediaFile(prev);
+    commitChange();
+    toast('Scrims logo uploaded!', 'ok');
+  });
+  el.querySelector('#scr-brand-logo-del')?.addEventListener('click', () => {
+    const s = ensureScrimsObj();
+    if (!s.logoUrl) return;
+    deleteMediaFile(s.logoUrl);
+    s.logoUrl = '';
+    commitChange();
+    toast('Scrims logo removed', 'info');
+  });
+  el.querySelector('#scr-brand-bg-file')?.addEventListener('change', async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    const uploaded = await uploadMediaFile(f, { allowVideo: false });
+    if (!uploaded?.url) return;
+    const s = ensureScrimsObj();
+    const prev = s.brandBannerUrl;
+    s.brandBannerUrl = uploaded.url;
+    if (prev && prev !== uploaded.url) deleteMediaFile(prev);
+    commitChange();
+    toast('Scrims branding banner uploaded!', 'ok');
+  });
+  el.querySelector('#scr-brand-bg-del')?.addEventListener('click', () => {
+    const s = ensureScrimsObj();
+    if (!s.brandBannerUrl) return;
+    deleteMediaFile(s.brandBannerUrl);
+    s.brandBannerUrl = '';
+    commitChange();
+    toast('Scrims branding banner removed', 'info');
+  });
+  el.querySelectorAll('[data-scr-tier]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const s = ensureScrimsObj();
+      s.lobbyTag = btn.dataset.scrTier;
+      s.lobbyName = btn.dataset.scrName;
+      s.accentColor = btn.dataset.scrAccent;
+      commitChange();
+      toast(`Preset: ${s.lobbyTag}`, 'ok');
+    });
+  });
+  el.querySelector('#scr-lobby-name')?.addEventListener('input', (e) => { ensureScrimsObj().lobbyName = e.target.value; commitChange({ reRender: false }); });
+  el.querySelector('#scr-lobby-tag')?.addEventListener('input', (e) => { ensureScrimsObj().lobbyTag = e.target.value; commitChange({ reRender: false }); });
+  el.querySelector('#scr-footer-text')?.addEventListener('input', (e) => { ensureScrimsObj().footerText = e.target.value; commitChange({ reRender: false }); });
+
+  el.querySelector('#scr-revive-all')?.addEventListener('click', () => {
+    (workState.teams || []).forEach((team) => {
+      team.placement = 0;
+      team.booyah = false;
+      team.eliminatedAt = null;
+      (team.players || []).forEach((p) => { p.status = 'alive'; });
+    });
+    commitChange();
+    toast('All teams revived', 'ok');
+  });
+  el.querySelector('#scr-clear-lobby')?.addEventListener('click', () => {
+    if (pendingResetAction !== 'scrims-clear') {
+      armPendingReset('scrims-clear', renderScrimsPanel, 'Click again within 5s to clear uploaded tables & reset lobby');
+      return;
+    }
+    clearPendingReset();
+    const s = ensureScrimsObj();
+    s.tables.forEach((t) => deleteMediaFile(t.url));
+    s.tables = [];
+    s.activeTableId = '';
+    ov.layers.scrimsTable = false;
+    scrimsUploadLabelDraft = 'MATCH 1';
+    workState.match.number = 1;
+    workState.match.phase = 'PREMATCH';
+    (workState.teams || []).forEach((team) => {
+      team.placement = 0;
+      team.booyah = false;
+      team.eliminatedAt = null;
+      (team.players || []).forEach((p) => {
+        p.status = 'alive';
+        p.kills = 0;
+        p.damage = 0;
+        p.knocks = 0;
+      });
+    });
+    commitChange();
+    toast('Lobby cleared — ready for next paid lobby', 'ok');
+  });
+
+  // Live Team Row Listeners
+  el.querySelectorAll('[data-scr-alive]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [tid, deltaStr] = btn.dataset.scrAlive.split(':');
+      const delta = Number(deltaStr);
+      const team = workState.teams.find((x) => x.id === tid);
+      if (!team?.players?.length) return;
+      if (delta < 0) {
+        const victim = [...team.players].reverse().find((p) => p.status === 'knocked')
+          || [...team.players].reverse().find((p) => p.status === 'alive');
+        if (!victim) return;
+        victim.status = 'eliminated';
+        if (team.players.filter((p) => p.status !== 'eliminated').length === 0) {
+          scrimsWipeTeam(team);
+          return;
+        }
+      } else {
+        const back = team.players.find((p) => p.status === 'knocked')
+          || team.players.find((p) => p.status === 'eliminated');
+        if (!back) return;
+        back.status = 'alive';
+        if (team.placement > 1) {
+          team.placement = 0;
+          team.eliminatedAt = null;
+        }
+      }
+      commitChange();
+    });
+  });
+
+  el.querySelectorAll('[data-scr-knock]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const team = workState.teams.find((x) => x.id === btn.dataset.scrKnock);
+      if (!team?.players?.length) return;
+      const target = team.players.find((p) => p.status === 'alive');
+      if (!target) {
+        const knocked = team.players.find((p) => p.status === 'knocked');
+        if (knocked) { knocked.status = 'alive'; commitChange(); }
+        return;
+      }
+      target.status = 'knocked';
+      commitChange();
+    });
+  });
+
+  el.querySelectorAll('[data-scr-pcycle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [tid, pid] = btn.dataset.scrPcycle.split(':');
+      const team = workState.teams.find((x) => x.id === tid);
+      const player = team?.players?.find((p) => p.id === pid);
+      if (!team || !player) return;
+      const order = ['alive', 'knocked', 'eliminated'];
+      const prev = player.status || 'alive';
+      const next = order[(order.indexOf(prev) + 1) % order.length];
+      player.status = next;
+      if (team.players.filter((p) => p.status !== 'eliminated').length === 0) {
+        scrimsWipeTeam(team);
+        return;
+      }
+      if (prev === 'eliminated' && next !== 'eliminated' && team.placement > 1) {
+        team.placement = 0;
+        team.eliminatedAt = null;
+      }
+      commitChange();
+    });
+  });
+
+  el.querySelectorAll('[data-scr-tkill]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [tid, deltaStr] = btn.dataset.scrTkill.split(':');
+      const delta = Number(deltaStr);
+      const team = workState.teams.find((x) => x.id === tid);
+      if (!team || !team.players?.length) return;
+      if (delta > 0) {
+        const target = team.players.find((p) => p.status === 'alive') || team.players[0];
+        target.kills = (Number(target.kills) || 0) + 1;
+        target.damage = (Number(target.damage) || 0) + 180;
+      } else {
+        const target = [...team.players].reverse().find((p) => (Number(p.kills) || 0) > 0);
+        if (!target) return;
+        target.kills = Math.max(0, (Number(target.kills) || 0) - 1);
+      }
+      commitChange();
+    });
+  });
+
+  el.querySelectorAll('[data-scr-spec]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tid = btn.dataset.scrSpec;
+      if (!ov.spectateCard) ov.spectateCard = {};
+      if (ov.layers.spectateCard && ov.spectateCard.teamId === tid) {
+        ov.layers.spectateCard = false;
+      } else {
+        ov.activeScene = '';
+        ov.spectateCard.teamId = tid;
+        ov.layers.spectateCard = true;
+      }
+      commitChange();
+    });
+  });
+
+  el.querySelectorAll('[data-scr-wipe]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const team = workState.teams.find((x) => x.id === btn.dataset.scrWipe);
+      scrimsWipeTeam(team);
+    });
+  });
+
+  el.querySelectorAll('[data-scr-revive]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const team = workState.teams.find((x) => x.id === btn.dataset.scrRevive);
+      if (!team) return;
+      team.players.forEach((p) => { p.status = 'alive'; });
+      team.placement = 0;
+      team.booyah = false;
+      team.eliminatedAt = null;
+      commitChange();
+    });
+  });
+
+  el.querySelectorAll('[data-scr-win]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const team = workState.teams.find((x) => x.id === btn.dataset.scrWin);
+      if (!team) return;
+      workState.teams.forEach((x) => { x.booyah = false; if (x.placement === 1) x.placement = 0; });
+      team.placement = 1;
+      team.booyah = true;
+      ov.activeScene = '';
+      ov.booyah.teamId = team.id;
+      ov.booyah.customSubtitle = `MATCH ${workState.match.number} WINNER`;
+      ov.booyah.replaySeq = (Number(ov.booyah.replaySeq) || 0) + 1;
+      ov.layers.booyah = true;
+      workState.match.phase = 'FINISHED';
+      commitChange();
+      toast(`BOOYAH! ${team.name}`, 'ok');
+    });
+  });
+}
+
 // ============ PANEL ROUTING & GLOBAL WIRING ============
 function renderActivePanel() {
   if (activeTab === 'live') renderLivePanel();
+  else if (activeTab === 'scrims') renderScrimsPanel();
   else if (activeTab === 'cs') renderClashSquadPanel();
   else if (activeTab === 'graphics') renderGraphicsPanel();
   else if (activeTab === 'standings') renderStandingsPanel();
@@ -5464,6 +7427,8 @@ document.querySelectorAll('.op-tab').forEach((btn) => {
     if (titleEl && btn.dataset.title) {
       animateTitleSwap(titleEl, btn.dataset.title);
     }
+    if (activeTab === 'scrims') setPreviewTarget('scrims');
+    else if (['live', 'graphics', 'standings', 'teams'].includes(activeTab)) setPreviewTarget('master');
     renderActivePanel();
   });
 });
@@ -5501,8 +7466,38 @@ document.getElementById('btn-play-transition')?.addEventListener('click', () => 
   toast('Transition queued', 'ok');
 });
 
-// Preview background swatches + Theme preview banner actions
+// Preview background swatches + Tournament/Scrims mode switcher + Theme preview banner actions
 const previewIframe = document.getElementById('preview-iframe');
+const previewPopout = document.getElementById('preview-popout');
+let previewOverlayMode = 'master'; // 'master' (Tournament) | 'scrims'
+let previewBg = 'dark';
+
+function setPreviewTarget(mode, { forceReload = false } = {}) {
+  const nextMode = mode === 'scrims' ? 'scrims' : 'master';
+  const changed = nextMode !== previewOverlayMode;
+  previewOverlayMode = nextMode;
+  document.querySelectorAll('[data-preview-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.previewMode === nextMode);
+  });
+  const popoutUrl = nextMode === 'scrims' ? '/overlay?mode=scrims' : '/overlay';
+  if (previewPopout) {
+    previewPopout.href = popoutUrl;
+    previewPopout.textContent = nextMode === 'scrims' ? 'Scrims ↗' : 'Pop out ↗';
+  }
+  const nextSrc = nextMode === 'scrims'
+    ? `/overlay?mode=scrims&preview=1&bg=${previewBg}`
+    : `/overlay?preview=1&bg=${previewBg}`;
+  if (previewIframe && (changed || forceReload)) {
+    previewIframe.src = nextSrc;
+  }
+}
+
+document.querySelectorAll('[data-preview-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setPreviewTarget(btn.dataset.previewMode);
+  });
+});
+
 previewIframe?.addEventListener('load', () => syncPreviewThemeOverride());
 document.getElementById('btn-preview-stop')?.addEventListener('click', () => {
   previewThemeId = null;
@@ -5514,8 +7509,9 @@ document.getElementById('btn-preview-activate')?.addEventListener('click', () =>
 });
 document.querySelectorAll('#bg-swatches .bg-swatch').forEach((btn) => {
   btn.addEventListener('click', () => {
+    previewBg = btn.dataset.bg || 'dark';
     document.querySelectorAll('#bg-swatches .bg-swatch').forEach((b) => b.classList.toggle('active', b === btn));
-    previewIframe.src = `/overlay?preview=1&bg=${btn.dataset.bg}`;
+    setPreviewTarget(previewOverlayMode, { forceReload: true });
   });
 });
 

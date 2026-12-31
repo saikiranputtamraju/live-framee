@@ -432,6 +432,148 @@ export function createDefaultSpectateCard() {
   };
 }
 
+export const BROADCAST_PALETTES = [
+  {
+    id: 'esports-green',
+    name: 'Neon Volt',
+    accent: '#00e640',
+    accentHot: '#29ff62',
+    rankBg: '#f5c400',
+    rankText: '#0b0e11',
+    alive: '#00e640',
+    knocked: '#ffb020',
+    danger: '#ff3b4e',
+    bg: '#0b0f13',
+    panel: '#121820',
+    secondary: '#1b2430',
+    text: '#f8fafc',
+    muted: '#94a3b8',
+    onAccent: '#07120a',
+  },
+  {
+    id: 'gold-amber',
+    name: 'Champion Gold',
+    accent: '#ffaa00',
+    accentHot: '#ff6b00',
+    rankBg: '#ffaa00',
+    rankText: '#0c0e13',
+    alive: '#10d98c',
+    knocked: '#ff9d00',
+    danger: '#ff2e44',
+    bg: '#0b0e14',
+    panel: '#12161f',
+    secondary: '#1b2230',
+    text: '#f8fafc',
+    muted: '#9aa4b2',
+    onAccent: '#0b0e14',
+  },
+  {
+    id: 'crimson-pro',
+    name: 'Crimson Fire',
+    accent: '#ff2e44',
+    accentHot: '#ff7a30',
+    rankBg: '#ff2e44',
+    rankText: '#ffffff',
+    alive: '#22c55e',
+    knocked: '#f59e0b',
+    danger: '#ef4444',
+    bg: '#10080b',
+    panel: '#1a0e13',
+    secondary: '#26141b',
+    text: '#fff5f5',
+    muted: '#b59aa2',
+    onAccent: '#ffffff',
+  },
+  {
+    id: 'cyber-cyan',
+    name: 'Arctic Cyan',
+    accent: '#00d4ff',
+    accentHot: '#38bdf8',
+    rankBg: '#00d4ff',
+    rankText: '#05131a',
+    alive: '#2dd4bf',
+    knocked: '#fbbf24',
+    danger: '#f43f5e',
+    bg: '#071018',
+    panel: '#0e1b26',
+    secondary: '#162838',
+    text: '#f0f9ff',
+    muted: '#90a8bd',
+    onAccent: '#05131a',
+  },
+  {
+    id: 'royal-violet',
+    name: 'Royal Violet',
+    accent: '#a855f7',
+    accentHot: '#f59e0b',
+    rankBg: '#f59e0b',
+    rankText: '#140b03',
+    alive: '#10d98c',
+    knocked: '#fb923c',
+    danger: '#f43f5e',
+    bg: '#0d0916',
+    panel: '#171126',
+    secondary: '#22183a',
+    text: '#faf5ff',
+    muted: '#aba0bf',
+    onAccent: '#ffffff',
+  },
+  {
+    id: 'ice-platinum',
+    name: 'Obsidian Ice',
+    accent: '#e2e8f0',
+    accentHot: '#94a3b8',
+    rankBg: '#f8fafc',
+    rankText: '#090d12',
+    alive: '#34d399',
+    knocked: '#fbbf24',
+    danger: '#fb7185',
+    bg: '#090c10',
+    panel: '#12171e',
+    secondary: '#1c232d',
+    text: '#f8fafc',
+    muted: '#94a3b8',
+    onAccent: '#090d12',
+  },
+];
+
+export const TOURNAMENT_SIDEBOARD_STYLES = [
+  { id: 'esports-pro', name: 'Pro Esports (Ref)' },
+  { id: 'ffws', name: 'Classic FFWS' },
+  { id: 'glass-strip', name: 'Glass Minimal' },
+  { id: 'neon-edge', name: 'Neon Cyber' },
+];
+
+export function getBroadcastPalette(id) {
+  return BROADCAST_PALETTES.find((p) => p.id === id) || BROADCAST_PALETTES[0];
+}
+
+export function createDefaultScrims() {
+  return {
+    lobbyName: 'DAILY PAID LOBBY',
+    lobbyTag: '₹155 LOBBY',
+    matchLabel: 'MATCH 1 POINTS TABLE',
+    subtitle: 'DAILY GRINDING SCRIMS',
+    footerText: '',
+    paletteId: 'gold-amber',     // independent Scrims theme palette
+    accentColor: '#ffaa00',
+    logoUrl: '',                 // separate Scrims branding logo upload
+    brandBannerUrl: '',          // separate Scrims branding board banner upload
+    showBrandBoard: true,        // separate Scrims branding board on overlay
+    brandBoardPos: 'bottom-left',// 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
+    sideBoardStyle: 'normal',    // 'normal' | 'compact' (normal simple table for scrims)
+    displayMode: 'side',         // 'side' | 'fullscreen'
+    sidePosition: 'right',       // 'right' | 'left'
+    sideWidth: 540,              // 340..860 px
+    sideHeight: 680,             // 360..920 px
+    imageFit: 'contain',         // 'contain' | 'cover'
+    autoShowOnUpload: true,      // auto-show uploaded points table immediately
+    hideSideBoardWhenShown: true,// hide live side team board while points table is visible
+    activeTableId: '',
+    tables: [],                  // [{ id, label, url, uploadedAt }]
+  };
+}
+
 export function createDefaultSlotListScene() {
   return {
     orgName: '',
@@ -513,6 +655,7 @@ export function ensureStateDefaults(candidate) {
   if (typeof next.overlay.layers.facecam !== 'boolean') next.overlay.layers.facecam = false;
   if (typeof next.overlay.layers.topTeams !== 'boolean') next.overlay.layers.topTeams = false;
   if (typeof next.overlay.layers.spectateCard !== 'boolean') next.overlay.layers.spectateCard = false;
+  if (typeof next.overlay.layers.scrimsTable !== 'boolean') next.overlay.layers.scrimsTable = false;
   const rawActiveScene = String(next.overlay.activeScene || '').toLowerCase();
   next.overlay.activeScene = CUSTOM_SCENE_MODES.includes(rawActiveScene) ? rawActiveScene : '';
 
@@ -564,6 +707,15 @@ export function ensureStateDefaults(candidate) {
   next.overlay.sideBoardHeight = Number.isFinite(rawSbHeight) && rawSbHeight >= 340
     ? Math.round(Math.min(880, Math.max(340, rawSbHeight)))
     : 0;
+  const validPaletteIds = BROADCAST_PALETTES.map((p) => p.id);
+  const validSbStyles = TOURNAMENT_SIDEBOARD_STYLES.map((s) => s.id);
+  next.overlay.tournamentPaletteId = validPaletteIds.includes(String(next.overlay.tournamentPaletteId || ''))
+    ? String(next.overlay.tournamentPaletteId)
+    : 'esports-green';
+  next.overlay.sideBoardStyle = validSbStyles.includes(String(next.overlay.sideBoardStyle || ''))
+    ? String(next.overlay.sideBoardStyle)
+    : 'esports-pro';
+  next.overlay.sideBoardShowPts = next.overlay.sideBoardShowPts !== false;
   next.overlay.casterGreenScreen = Boolean(next.overlay.casterGreenScreen);
   next.overlay.casterGreenScreenColor = (
     typeof next.overlay.casterGreenScreenColor === 'string'
@@ -644,6 +796,49 @@ export function ensureStateDefaults(candidate) {
     elimStyle: rawSpc.elimStyle === 'dimmed' ? 'dimmed' : 'blank',
     showRole: rawSpc.showRole !== false,
     showPhotos: Boolean(rawSpc.showPhotos),
+  };
+
+  // Daily Grinding Scrims / Paid Lobbies single-operator points table frame
+  const defScr = createDefaultScrims();
+  const rawScr = next.overlay.scrims && typeof next.overlay.scrims === 'object' ? next.overlay.scrims : {};
+  const cleanTables = Array.isArray(rawScr.tables)
+    ? rawScr.tables
+      .filter((item) => item && typeof item === 'object' && sanitizeMediaUrl(item.url))
+      .slice(0, 24)
+      .map((item, idx) => ({
+        id: /^[a-z0-9_-]{2,48}$/i.test(String(item.id || '')) ? String(item.id) : `pt-${idx + 1}`,
+        label: typeof item.label === 'string' && item.label.trim() ? item.label.trim().slice(0, 48) : `MATCH ${idx + 1}`,
+        url: sanitizeMediaUrl(item.url),
+        uploadedAt: Number.isFinite(Number(item.uploadedAt)) ? Number(item.uploadedAt) : Date.now(),
+      }))
+    : [];
+  const requestedActivePt = typeof rawScr.activeTableId === 'string' ? rawScr.activeTableId.trim() : '';
+  const activeTableId = cleanTables.some((t) => t.id === requestedActivePt)
+    ? requestedActivePt
+    : (cleanTables[0]?.id || '');
+  const validBrandPos = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+  next.overlay.scrims = {
+    lobbyName: typeof rawScr.lobbyName === 'string' ? rawScr.lobbyName.slice(0, 60) : defScr.lobbyName,
+    lobbyTag: typeof rawScr.lobbyTag === 'string' ? rawScr.lobbyTag.slice(0, 28) : defScr.lobbyTag,
+    matchLabel: typeof rawScr.matchLabel === 'string' ? rawScr.matchLabel.slice(0, 48) : defScr.matchLabel,
+    subtitle: typeof rawScr.subtitle === 'string' ? rawScr.subtitle.slice(0, 60) : defScr.subtitle,
+    footerText: typeof rawScr.footerText === 'string' ? rawScr.footerText.slice(0, 90) : defScr.footerText,
+    paletteId: validPaletteIds.includes(String(rawScr.paletteId || '')) ? String(rawScr.paletteId) : defScr.paletteId,
+    accentColor: hexOr(rawScr.accentColor, defScr.accentColor),
+    logoUrl: sanitizeMediaUrl(rawScr.logoUrl) || '',
+    brandBannerUrl: sanitizeMediaUrl(rawScr.brandBannerUrl) || '',
+    showBrandBoard: rawScr.showBrandBoard !== false,
+    brandBoardPos: validBrandPos.includes(String(rawScr.brandBoardPos || '')) ? String(rawScr.brandBoardPos) : defScr.brandBoardPos,
+    sideBoardStyle: rawScr.sideBoardStyle === 'compact' ? 'compact' : 'normal',
+    displayMode: rawScr.displayMode === 'fullscreen' ? 'fullscreen' : 'side',
+    sidePosition: rawScr.sidePosition === 'left' ? 'left' : 'right',
+    sideWidth: Number.isFinite(Number(rawScr.sideWidth)) ? Math.round(Math.min(860, Math.max(340, Number(rawScr.sideWidth)))) : defScr.sideWidth,
+    sideHeight: Number.isFinite(Number(rawScr.sideHeight)) ? Math.round(Math.min(920, Math.max(360, Number(rawScr.sideHeight)))) : defScr.sideHeight,
+    imageFit: rawScr.imageFit === 'cover' ? 'cover' : 'contain',
+    autoShowOnUpload: rawScr.autoShowOnUpload !== false,
+    hideSideBoardWhenShown: rawScr.hideSideBoardWhenShown !== false,
+    activeTableId,
+    tables: cleanTables,
   };
 
   // Bottom ticker sizing defaults & bounds
@@ -1123,14 +1318,19 @@ export function createDefaultState() {
         mapBadge: true,
         facecam: false,
         spectateCard: false,
+        scrimsTable: false,
       },
       facecam: createDefaultFacecam(),
       topBar: createDefaultTopBar(),
       elimBanner: createDefaultElimBanner(),
       spectateCard: createDefaultSpectateCard(),
+      scrims: createDefaultScrims(),
       topTeamsStrip: createDefaultTopTeamsStrip(),
       standings: createDefaultStandingsOverlay(),
       sideBoardMode: 'compact', // 'compact' | 'detailed'
+      sideBoardStyle: 'esports-pro', // 'esports-pro' | 'ffws' | 'glass-strip' | 'neon-edge'
+      sideBoardShowPts: true,
+      tournamentPaletteId: 'esports-green', // independent Tournament overlay palette
       sideBoardPosition: 'right', // 'right' | 'left'
       sideBoardWidth: 318, // 220..560 px
       sideBoardHeight: 0, // 0 = auto, or 340..880 px

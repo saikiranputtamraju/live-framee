@@ -21,6 +21,7 @@ import {
   themeMediaMarkup,
   themeImageMarkup,
   teamBadgeMarkup,
+  getBroadcastPalette,
 } from './shared.js';
 import { SceneTransition } from './scene-transition.js';
 import { initRtcLiveOverlay } from './rtc-live.js';
@@ -38,6 +39,7 @@ if (BG === 'green') document.body.classList.add('bg-green');
 else if (BG === 'blue') document.body.classList.add('bg-blue');
 else if (BG === 'dark') document.body.classList.add('bg-dark');
 else if (BG === 'checker') document.body.classList.add('bg-checker');
+document.documentElement.dataset.ovMode = MODE === 'scrims' ? 'scrims' : 'tournament';
 
 // Scale 1920x1080 virtual stage cleanly to fit any viewport (OBS, iframe, browser tab)
 const stage = document.getElementById('stage');
@@ -61,6 +63,8 @@ const el = {
   topTeams: document.getElementById('layer-topteams'),
   facecam: document.getElementById('layer-facecam'),
   spectate: document.getElementById('layer-spectate'),
+  scrimsTable: document.getElementById('layer-scrims-table'),
+  scrimsBrand: document.getElementById('layer-scrims-brand'),
   clashSquad: document.getElementById('layer-clashsquad'),
   h2h: document.getElementById('layer-h2h'),
   lowerThird: document.getElementById('layer-lowerthird'),
@@ -110,6 +114,7 @@ function computeSceneSignature(state) {
   if (l.booyah) return 'booyah';
   if (l.mvp) return 'mvp';
   if (l.standings) return 'standings';
+  if (l.scrimsTable && state?.overlay?.scrims?.displayMode === 'fullscreen') return 'scrimspt';
   if (l.clashSquad) return `cs:${mode}`;
   if (l.lowerThird && !isHud) return 'lowerthird';
   if (isHud) return 'hud';
@@ -180,24 +185,48 @@ function applyThemeVars(state) {
   const headingFont = f.heading || f.display;
   const bodyFont = f.body;
 
-  set('--th-primary', c.primary || panelCol);
-  set('--th-secondary', secondaryCol);
-  set('--th-panel', panelCol);
-  set('--th-bg', c.bg || c.primary);
-  set('--th-surface', c.surface || panelCol);
-  set('--th-surface-soft', c.surfaceSoft || secondaryCol);
+  const isScrimsMode = MODE === 'scrims';
+  const palId = isScrimsMode
+    ? (state?.overlay?.scrims?.paletteId || 'gold-amber')
+    : (state?.overlay?.tournamentPaletteId || 'esports-green');
+  const pal = getBroadcastPalette(palId);
+  const useCustomThemeOverride = Boolean(previewThemeOverride || PREVIEW_THEME_ID);
+  const scrAccent = isScrimsMode && /^#[0-9a-f]{6}$/i.test(String(state?.overlay?.scrims?.accentColor || '').trim())
+    ? String(state.overlay.scrims.accentColor).trim().toLowerCase()
+    : '';
+
+  const effAccent = useCustomThemeOverride ? (c.accent || pal.accent) : (scrAccent || pal.accent);
+  const effAccentHot = useCustomThemeOverride ? (c.accentHot || effAccent) : pal.accentHot;
+  const effBg = useCustomThemeOverride ? (c.bg || c.primary || pal.bg) : pal.bg;
+  const effPanel = useCustomThemeOverride ? (panelCol || pal.panel) : pal.panel;
+  const effSecondary = useCustomThemeOverride ? (secondaryCol || pal.secondary) : pal.secondary;
+  const effAlive = useCustomThemeOverride ? (c.alive || pal.alive) : pal.alive;
+  const effKnocked = useCustomThemeOverride ? (c.knocked || pal.knocked) : pal.knocked;
+  const effDanger = useCustomThemeOverride ? (c.danger || pal.danger) : pal.danger;
+  const effText = useCustomThemeOverride ? (c.text || pal.text) : pal.text;
+  const effMuted = useCustomThemeOverride ? (c.textMuted || pal.muted) : pal.muted;
+  const effOnAccent = useCustomThemeOverride ? (c.onAccent || pal.onAccent) : pal.onAccent;
+
+  set('--th-primary', effBg);
+  set('--th-secondary', effSecondary);
+  set('--th-panel', effPanel);
+  set('--th-bg', effBg);
+  set('--th-surface', effPanel);
+  set('--th-surface-soft', effSecondary);
   set('--th-border', c.border);
   set('--th-border-strong', c.borderStrong);
-  set('--th-text', c.text);
-  set('--th-text-muted', c.textMuted);
+  set('--th-text', effText);
+  set('--th-text-muted', effMuted);
   set('--th-text-dim', c.textDim);
-  set('--th-accent', c.accent || t.accentColor);
-  set('--th-accent-hot', c.accentHot || c.accent);
-  set('--th-danger', c.danger || t.dangerColor);
-  set('--th-alive', c.alive || t.aliveColor);
-  set('--th-knocked', c.knocked);
+  set('--th-accent', effAccent);
+  set('--th-accent-hot', effAccentHot);
+  set('--th-rank-bg', pal.rankBg);
+  set('--th-rank-text', pal.rankText);
+  set('--th-danger', effDanger);
+  set('--th-alive', effAlive);
+  set('--th-knocked', effKnocked);
   set('--th-info', c.info);
-  set('--th-on-accent', c.onAccent);
+  set('--th-on-accent', effOnAccent);
 
   set('--th-font-heading', headingFont);
   set('--th-font-body', bodyFont);
@@ -205,17 +234,19 @@ function applyThemeVars(state) {
   set('--th-font-hud', f.hud || bodyFont);
 
   // Keep legacy variables synced so existing modes honor theme updates live without refresh
-  set('--ff-bg-deep', c.bg || c.primary);
-  set('--ff-bg-panel', panelCol);
-  set('--ff-bg-elevated', secondaryCol);
-  set('--ff-accent', c.accent || t.accentColor);
-  set('--ff-accent-hot', c.accentHot || c.accent);
-  set('--ff-danger', c.danger || t.dangerColor);
-  set('--ff-alive', c.alive || t.aliveColor);
-  set('--ff-knocked', c.knocked);
+  set('--ff-bg-deep', effBg);
+  set('--ff-bg-panel', effPanel);
+  set('--ff-bg-elevated', effSecondary);
+  set('--ff-accent', effAccent);
+  set('--ff-accent-hot', effAccentHot);
+  set('--ff-rank-bg', pal.rankBg);
+  set('--ff-rank-text', pal.rankText);
+  set('--ff-danger', effDanger);
+  set('--ff-alive', effAlive);
+  set('--ff-knocked', effKnocked);
   set('--ff-info', c.info);
-  set('--ff-text', c.text);
-  set('--ff-text-muted', c.textMuted);
+  set('--ff-text', effText);
+  set('--ff-text-muted', effMuted);
   set('--ff-text-dim', c.textDim);
   set('--font-display', f.display || headingFont);
   set('--font-hud', f.hud || bodyFont);
@@ -254,6 +285,8 @@ function shouldShowLayer(key, state) {
   if (SCENE_REGISTRY.has(MODE)) return false;
   const layers = state?.overlay?.layers || {};
   if (MODE === 'master') return Boolean(layers[key]);
+  if (MODE === 'scrims') return ['topBar', 'sideBoard', 'topTeams', 'killFeed', 'mapBadge', 'facecam', 'spectateCard', 'ticker', 'scrimsTable'].includes(key) && Boolean(layers[key]);
+  if (MODE === 'scrimspt') return key === 'scrimsTable';
   if (MODE === 'hud') return ['topBar', 'sideBoard', 'killFeed', 'mapBadge', 'facecam', 'spectateCard'].includes(key) && Boolean(layers[key]);
   if (MODE === 'gameplay') return ['topBar', 'sideBoard', 'killFeed', 'mapBadge', 'facecam', 'spectateCard', 'ticker'].includes(key) && Boolean(layers[key]);
   if (MODE === 'facecam') return key === 'facecam';
@@ -655,15 +688,26 @@ function renderTopTeamsStrip(state) {
   `;
 }
 
+function isScrimsTableVisible(state) {
+  const scr = state?.overlay?.scrims || {};
+  const tables = Array.isArray(scr.tables) ? scr.tables : [];
+  if (!tables.length) return false;
+  return shouldShowLayer('scrimsTable', state);
+}
+
 function renderSideBoard(state) {
   const stripState = computeTopTeamsStripState(state);
+  const scr = state.overlay?.scrims || {};
+  const scrimsHidingSb = isScrimsTableVisible(state) && (scr.displayMode === 'fullscreen' || scr.hideSideBoardWhenShown !== false);
   const show = shouldShowLayer('sideBoard', state)
     && !stripState.replaceSideBoard
+    && !scrimsHidingSb
     && !(MODE === 'master' && state.tournament?.mode === 'CS' && state.overlay?.layers?.clashSquad);
   setVisible(el.sideBoard, show);
   if (!show) return;
 
   const ov = state.overlay || {};
+  const isScrimsMode = MODE === 'scrims';
   const isLeft = ov.sideBoardPosition === 'left';
   el.sideBoard.classList.toggle('pos-left', isLeft);
 
@@ -671,11 +715,26 @@ function renderSideBoard(state) {
   const { sbScale: scale, sbWidth, sbHeight, hasCustomHeight, detailed, rowH } = getSideBoardMetrics(ov, sorted.length);
   el.sideBoard.style.width = `${sbWidth}px`;
 
+  const sbStyle = isScrimsMode
+    ? (scr.sideBoardStyle === 'compact' ? 'scrims-compact' : 'scrims-normal')
+    : (['esports-pro', 'ffws', 'glass-strip', 'neon-edge'].includes(ov.sideBoardStyle) ? ov.sideBoardStyle : 'esports-pro');
+  const showPts = !isScrimsMode && ov.sideBoardShowPts !== false;
+  const palId = isScrimsMode ? (scr.paletteId || 'gold-amber') : (ov.tournamentPaletteId || 'esports-green');
+  const pal = getBroadcastPalette(palId);
+  const sbAccent = isScrimsMode && /^#[0-9a-f]{6}$/i.test(String(scr.accentColor || '').trim())
+    ? String(scr.accentColor).trim().toLowerCase()
+    : pal.accent;
+
   const badgeSize = hasCustomHeight
-    ? Math.round(Math.min(36, Math.max(16, rowH * (detailed ? 0.62 : 0.62))))
-    : (detailed ? 30 : 25);
+    ? Math.round(Math.min(36, Math.max(16, rowH * 0.62)))
+    : (sbStyle === 'esports-pro' ? 28 : (detailed ? 30 : 25));
 
   const sideSig = JSON.stringify({
+    isScrimsMode,
+    sbStyle,
+    showPts,
+    palId,
+    sbAccent,
     isLeft,
     detailed,
     scale,
@@ -684,13 +743,77 @@ function renderSideBoard(state) {
     badgeSize,
     teams: sorted.map((s) => [
       s.team.id, s.team.tag, s.team.name, s.team.color, s.team.logoUrl || '',
-      s.eliminated, s.placement, s.kills,
+      s.eliminated, s.placement, s.kills, s.totalPts,
       (s.team.players || []).map((p) => p.status || 'alive').join(','),
     ]),
   });
   if (sideSig === lastSideBoardSig && el.sideBoard.innerHTML) return;
   lastSideBoardSig = sideSig;
 
+  const wrapCls = [
+    'sb-wrap',
+    `sb-style-${sbStyle}`,
+    hasCustomHeight ? 'is-custom-height' : '',
+    sbWidth < 280 ? 'is-narrow' : '',
+    sbWidth >= 400 ? 'is-wide' : '',
+  ].filter(Boolean).join(' ');
+  const wrapStyle = [
+    `transform:scale(${scale})`,
+    `--sb-row-h:${rowH.toFixed(1)}px`,
+    `--sb-accent:${sbAccent}`,
+    `--sb-rank-bg:${pal.rankBg}`,
+    `--sb-rank-text:${pal.rankText}`,
+    `--sb-alive:${pal.alive}`,
+    `--sb-knocked:${pal.knocked}`,
+    `--sb-panel:${pal.panel}`,
+    hasCustomHeight ? `height:${sbHeight}px` : '',
+  ].filter(Boolean).join(';');
+
+  // TOURNAMENT PRO ESPORTS STYLE (matches attached reference image!)
+  if (sbStyle === 'esports-pro') {
+    const proRows = sorted.map((s, idx) => {
+      const t = s.team;
+      const rankNum = `${idx + 1}`;
+      const elimsPad = String(Number(s.kills) || 0).padStart(2, '0');
+      const barsHtml = (t.players || []).map((p) => {
+        const st = s.eliminated ? 'eliminated' : (p.status || 'alive');
+        return `<span class="sbp-bar ${escapeHtml(st)}"></span>`;
+      }).join('');
+      const displayName = detailed ? t.name : (t.tag || t.name);
+      return `
+        <div class="sbp-row ${s.eliminated ? 'is-out' : 'is-alive'}" style="--row-color:${escapeHtml(t.color || sbAccent)}">
+          <div class="sbp-rank">${rankNum}</div>
+          <div class="sbp-body">
+            <div class="sbp-logo">${teamBadgeMarkup(t, badgeSize)}</div>
+            <div class="sbp-id">
+              <div class="sbp-name">${escapeHtml(displayName)}</div>
+              ${showPts ? `<div class="sbp-pts">${s.totalPts || 0} PTS</div>` : ''}
+            </div>
+            <div class="sbp-elims">${elimsPad}</div>
+            <div class="sbp-bars">${barsHtml}</div>
+          </div>
+          <div class="sbp-line"></div>
+        </div>
+      `;
+    }).join('');
+
+    el.sideBoard.innerHTML = `
+      <div class="${wrapCls}" style="${wrapStyle}">
+        <div class="sbp-top-tab">
+          <span>ELIMS</span>
+          <span>STATUS</span>
+        </div>
+        <div class="sbp-list">${proRows}</div>
+        <div class="sbp-legend">
+          <span><i class="dot-alive"></i>ALIVE</span>
+          <span><i class="dot-out"></i>ELIMINATED</span>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  // CLASSIC FFWS / GLASS MINIMAL / NEON CYBER / SCRIMS NORMAL
   const rowsHtml = sorted.map((s, idx) => {
     const t = s.team;
     const rankNum = s.eliminated && s.placement ? `#${s.placement}` : `${idx + 1}`;
@@ -698,15 +821,19 @@ function renderSideBoard(state) {
     const pipsHtml = s.eliminated
       ? `<span class="sb-elim-pill">ELIM</span>`
       : (t.players || []).map((p) => `<span class="pip ${escapeHtml(p.status || 'alive')}"></span>`).join('');
+    const showSub = detailed || (sbStyle === 'neon-edge' && showPts);
+    const subTxt = sbStyle === 'neon-edge' && showPts
+      ? `${s.totalPts || 0} PTS`
+      : t.name;
 
     return `
-      <div class="sb-row ${detailed ? 'detailed' : ''} ${s.eliminated ? 'is-eliminated' : ''} ${isLeader ? 'is-leader' : ''}" style="--row-color:${escapeHtml(t.color || '#ffaa00')}">
+      <div class="sb-row ${detailed ? 'detailed' : ''} ${s.eliminated ? 'is-eliminated' : ''} ${isLeader ? 'is-leader' : ''}" style="--row-color:${escapeHtml(t.color || sbAccent)}">
         <div class="sb-rank">${rankNum}</div>
         <div class="sb-team">
           ${teamBadgeMarkup(t, badgeSize)}
           <div style="min-width:0">
-            <div class="sb-tag">${escapeHtml(t.tag)}</div>
-            ${detailed ? `<div class="sb-subname">${escapeHtml(t.name)}</div>` : ''}
+            <div class="sb-tag">${escapeHtml(isScrimsMode && sbStyle === 'scrims-normal' ? t.name : t.tag)}</div>
+            ${showSub && !(isScrimsMode && sbStyle === 'scrims-normal') ? `<div class="sb-subname">${escapeHtml(subTxt)}</div>` : ''}
           </div>
         </div>
         <div class="sb-pips">${pipsHtml}</div>
@@ -715,31 +842,19 @@ function renderSideBoard(state) {
     `;
   }).join('');
 
-  const wrapCls = [
-    'sb-wrap',
-    hasCustomHeight ? 'is-custom-height' : '',
-    sbWidth < 280 ? 'is-narrow' : '',
-    sbWidth >= 400 ? 'is-wide' : '',
-  ].filter(Boolean).join(' ');
-  const wrapStyle = [
-    `transform:scale(${scale})`,
-    `--sb-row-h:${rowH.toFixed(1)}px`,
-    hasCustomHeight ? `height:${sbHeight}px` : '',
-  ].filter(Boolean).join(';');
-
   el.sideBoard.innerHTML = `
     <div class="${wrapCls}" style="${wrapStyle}">
       <div class="sb-head">
         <span>#</span>
-        <span>TEAM</span>
+        <span>${isScrimsMode ? 'SQUAD' : 'TEAM'}</span>
         <span>ALIVE</span>
-        <span>KILLS</span>
+        <span>${sbStyle === 'neon-edge' ? 'ELIMS' : 'KILLS'}</span>
       </div>
       <div class="sb-list">${rowsHtml}</div>
       <div class="sb-legend">
-        <span><i style="background:var(--ff-alive)"></i>ALIVE</span>
-        <span><i style="background:var(--ff-knocked)"></i>KNOCK</span>
-        <span><i style="background:var(--ff-danger)"></i>OUT</span>
+        <span><i style="background:${escapeHtml(pal.alive)}"></i>ALIVE</span>
+        <span><i style="background:${escapeHtml(pal.knocked)}"></i>KNOCK</span>
+        <span><i style="background:${escapeHtml(pal.danger)}"></i>OUT</span>
       </div>
     </div>
   `;
@@ -1042,13 +1157,13 @@ function ensureFacecamPreviewDrag() {
 
 function renderFacecam(state) {
   const isCsMaster = MODE === 'master' && state.tournament?.mode === 'CS' && Boolean(state.overlay?.layers?.clashSquad);
-  const fullscreenCovering = MODE === 'master' && (
+  const fullscreenCovering = (MODE === 'master' && (
     state.overlay?.layers?.standings
     || state.overlay?.layers?.booyah
     || state.overlay?.layers?.mvp
     || state.overlay?.layers?.brb
     || state.overlay?.layers?.banner
-  );
+  )) || (isScrimsTableVisible(state) && state.overlay?.scrims?.displayMode === 'fullscreen');
   const show = shouldShowLayer('facecam', state) && !isCsMaster && !fullscreenCovering;
   const layout = computeFacecamLayout(state);
 
@@ -1169,13 +1284,13 @@ function renderSpectateCard(state) {
   if (!el.spectate) return;
   const ov = state.overlay || {};
   const isCsMaster = MODE === 'master' && state.tournament?.mode === 'CS' && Boolean(ov.layers?.clashSquad);
-  const fullscreenCovering = MODE === 'master' && (
+  const fullscreenCovering = (MODE === 'master' && (
     ov.layers?.standings
     || ov.layers?.booyah
     || ov.layers?.mvp
     || ov.layers?.brb
     || ov.layers?.banner
-  );
+  )) || (isScrimsTableVisible(state) && ov.scrims?.displayMode === 'fullscreen');
   const show = shouldShowLayer('spectateCard', state) && !isCsMaster && !fullscreenCovering;
   setVisible(el.spectate, show);
   if (!show) return;
@@ -1307,6 +1422,143 @@ function renderSpectateCard(state) {
         </div>
       </div>
       <div class="spc-rows">${rowsHtml}</div>
+    </div>
+  `;
+}
+
+function renderScrimsTable(state) {
+  if (!el.scrimsTable) return;
+  const ov = state.overlay || {};
+  const scr = ov.scrims || {};
+  const tables = Array.isArray(scr.tables) ? scr.tables : [];
+  const active = tables.find((t) => t.id === scr.activeTableId) || tables[0] || null;
+  const fullscreenCovering = MODE === 'master' && (
+    ov.layers?.standings
+    || ov.layers?.booyah
+    || ov.layers?.mvp
+    || ov.layers?.brb
+    || ov.layers?.banner
+  );
+  const show = shouldShowLayer('scrimsTable', state) && Boolean(active && active.url) && !fullscreenCovering;
+  setVisible(el.scrimsTable, show);
+  if (!show) return;
+
+  const displayMode = scr.displayMode === 'fullscreen' ? 'fullscreen' : 'side';
+  const sidePosition = scr.sidePosition === 'left' ? 'left' : 'right';
+  const sideWidth = Math.round(Math.min(860, Math.max(340, Number(scr.sideWidth) || 540)));
+  const sideHeight = Math.round(Math.min(920, Math.max(360, Number(scr.sideHeight) || 680)));
+  const imageFit = scr.imageFit === 'cover' ? 'cover' : 'contain';
+  const accent = /^#[0-9a-f]{6}$/i.test(String(scr.accentColor || '').trim())
+    ? String(scr.accentColor).trim().toLowerCase()
+    : '#ffaa00';
+
+  const topBarOn = shouldShowLayer('topBar', state) && !(MODE === 'master' && state.tournament?.mode === 'CS' && ov.layers?.clashSquad);
+  const tbLayout = getTopBarLayout(state);
+  const topOffset = displayMode === 'side'
+    ? (topBarOn && tbLayout.isNearTop ? Math.min(260, tbLayout.bottom + 20) : 34)
+    : 0;
+
+  const logoUrl = sanitizeMediaUrl(scr.logoUrl) || '';
+  const safeImgUrl = sanitizeMediaUrl(active.url);
+  if (!safeImgUrl) {
+    setVisible(el.scrimsTable, false);
+    return;
+  }
+
+  const title = (active.label || scr.matchLabel || 'POINTS TABLE').toUpperCase();
+  const kicker = (scr.lobbyName || state.tournament?.name || 'DAILY PAID LOBBY').toUpperCase();
+  const badge = (scr.lobbyTag || 'SCRIMS').toUpperCase();
+  const footerLeft = scr.footerText || scr.subtitle || state.tournament?.sponsorText || 'DAILY GRINDING SCRIMS';
+  const footerRight = `${tables.length} ${tables.length === 1 ? 'TABLE' : 'TABLES'} · LIVE`;
+
+  const sig = JSON.stringify({
+    url: safeImgUrl,
+    title,
+    kicker,
+    badge,
+    footerLeft,
+    footerRight,
+    displayMode,
+    sidePosition,
+    sideWidth,
+    sideHeight,
+    imageFit,
+    accent,
+    topOffset,
+    logoUrl,
+  });
+  if (renderScrimsTable._lastSig === sig && el.scrimsTable.innerHTML) return;
+  renderScrimsTable._lastSig = sig;
+
+  const wrapCls = displayMode === 'fullscreen'
+    ? 'scr-pt-wrap is-fullscreen'
+    : `scr-pt-wrap is-side-${sidePosition}`;
+
+  el.scrimsTable.innerHTML = `
+    <div class="${wrapCls}" style="--scr-accent:${escapeHtml(accent)};--scr-w:${sideWidth}px;--scr-h:${sideHeight}px;--scr-top:${topOffset}px;">
+      <div class="scr-pt-card">
+        <div class="scr-pt-head">
+          <div class="scr-pt-head-left">
+            ${logoUrl ? `<img class="scr-pt-logo" src="${escapeHtml(logoUrl)}" alt="" />` : ''}
+            <div class="scr-pt-titles">
+              <div class="scr-pt-kicker">${escapeHtml(kicker)}</div>
+              <div class="scr-pt-title">${escapeHtml(title)}</div>
+            </div>
+          </div>
+          <div class="scr-pt-badge">${escapeHtml(badge)}</div>
+        </div>
+        <div class="scr-pt-img-box">
+          <img class="scr-pt-img ${imageFit === 'cover' ? 'fit-cover' : ''}" src="${escapeHtml(safeImgUrl)}" alt="${escapeHtml(title)}" />
+        </div>
+        <div class="scr-pt-foot">
+          <span class="scr-pt-foot-live"><span class="scr-pt-foot-dot"></span>${escapeHtml(footerLeft)}</span>
+          <span>${escapeHtml(footerRight)}</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderScrimsBrandBoard(state) {
+  if (!el.scrimsBrand) return;
+  const scr = state.overlay?.scrims || {};
+  const isFullPt = isScrimsTableVisible(state) && scr.displayMode === 'fullscreen';
+  const show = MODE === 'scrims' && scr.showBrandBoard !== false && !isFullPt;
+  setVisible(el.scrimsBrand, show);
+  if (!show) return;
+
+  const pal = getBroadcastPalette(scr.paletteId || 'gold-amber');
+  const accent = /^#[0-9a-f]{6}$/i.test(String(scr.accentColor || '').trim())
+    ? String(scr.accentColor).trim().toLowerCase()
+    : pal.accent;
+  const logoUrl = sanitizeMediaUrl(scr.logoUrl) || '';
+  const bannerUrl = sanitizeMediaUrl(scr.brandBannerUrl) || '';
+  const pos = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(scr.brandBoardPos)
+    ? scr.brandBoardPos
+    : 'bottom-left';
+  const tag = (scr.lobbyTag || 'SCRIMS').trim().toUpperCase();
+  const name = (scr.lobbyName || 'DAILY PAID LOBBY').trim().toUpperCase();
+  const sub = (scr.footerText || scr.subtitle || 'DAILY GRINDING SCRIMS').trim();
+
+  const sig = JSON.stringify({ accent, panel: pal.panel, logoUrl, bannerUrl, pos, tag, name, sub, matchNum: state.match?.number || 1 });
+  if (renderScrimsBrandBoard._lastSig === sig && el.scrimsBrand.innerHTML) return;
+  renderScrimsBrandBoard._lastSig = sig;
+
+  el.scrimsBrand.dataset.pos = pos;
+  el.scrimsBrand.innerHTML = `
+    <div class="scr-brand-card ${bannerUrl ? 'has-banner' : ''}" style="--sb-b-accent:${escapeHtml(accent)};--sb-b-panel:${escapeHtml(pal.panel)};--sb-b-on:${escapeHtml(pal.onAccent)};">
+      ${bannerUrl ? `<img class="scr-brand-bg" src="${escapeHtml(bannerUrl)}" alt="" />` : ''}
+      <div class="scr-brand-inner">
+        ${logoUrl ? `<img class="scr-brand-logo" src="${escapeHtml(logoUrl)}" alt="" />` : `<div class="scr-brand-logo-fallback">${escapeHtml(tag.slice(0, 3))}</div>`}
+        <div class="scr-brand-copy">
+          <div class="scr-brand-top">
+            <span class="scr-brand-pill">${escapeHtml(tag)}</span>
+            <span class="scr-brand-match">M${state.match?.number || 1}</span>
+          </div>
+          <div class="scr-brand-name">${escapeHtml(name)}</div>
+          <div class="scr-brand-sub">${escapeHtml(sub)}</div>
+        </div>
+      </div>
     </div>
   `;
 }
@@ -3621,6 +3873,8 @@ function renderAll(state) {
   renderSideBoard(normalized);
   renderFacecam(normalized);
   renderSpectateCard(normalized);
+  renderScrimsTable(normalized);
+  renderScrimsBrandBoard(normalized);
   renderClashSquad(normalized);
   renderHeadToHead(normalized);
   renderLowerThird(normalized);

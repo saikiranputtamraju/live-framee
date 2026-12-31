@@ -17,7 +17,7 @@ function hexToRgb(hex) {
 }
 
 function nextMonotonicTs() {
-  const now = performance.now();
+  const now = Math.round(performance.now());
   const ts = now > lastTimestampMs ? now : lastTimestampMs + 1;
   lastTimestampMs = ts;
   return ts;
