@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LiveFrame.OBS Studio · Operator</title>
+  <meta name="description" content="Simple LiveFrame.OBS Studio operator console synced in real time to OBS Studio overlays." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/studio.css" />
+</head>
+<body class="studio-body">
+  <div class="studio-layout">
+    <!-- Left Navigation Rail: 5 simple daily tabs + collapsed More -->
+    <aside class="studio-nav">
+      <a href="/" class="studio-brand">
+        <div class="studio-mark" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M6.5 6L10.5 8L6.5 10V6Z" fill="currentColor"/>
+          </svg>
+        </div>
+        <div>
+          <div class="studio-wordmark">LiveFrame.OBS</div>
+          <div class="studio-brand-sub">Studio</div>
+        </div>
+      </a>
+
+      <nav class="op-tabs" role="tablist" aria-label="Workspace sections">
+        <button class="op-tab active" data-tab="live" data-title="Live" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4V8z"/></svg>
+          <span>Live</span>
+        </button>
+        <button class="op-tab" data-tab="teams" data-title="Teams" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>Teams</span>
+        </button>
+        <button class="op-tab" data-tab="standings" data-title="Standings" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 16v-5"/><path d="M12 16V8"/><path d="M17 16v-3"/></svg>
+          <span>Standings</span>
+        </button>
+        <button class="op-tab" data-tab="banners" data-title="Media" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+          <span>Media</span>
+        </button>
+        <button class="op-tab" data-tab="obs" data-title="OBS" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <span>OBS</span>
+        </button>
+
+        <details class="nav-more">
+          <summary>More</summary>
+          <div class="nav-more-list">
+            <button class="op-tab" data-tab="graphics" data-title="Graphics" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 4.5-9 4.5-9-4.5L12 3z"/><path d="M3 12l9 4.5 9-4.5"/><path d="M3 16.5L12 21l9-4.5"/></svg>
+              <span>Graphics</span>
+            </button>
+            <button class="op-tab" data-tab="cs" data-title="Clash Squad" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l7 4v6c0 5-3.5 9-7 10-3.5-1-7-5-7-10V6l7-4z"/></svg>
+              <span>Clash Squad</span>
+            </button>
+          </div>
+        </details>
+      </nav>
+
+      <div class="studio-nav-footer">
+        <div class="status-line" id="pill-ws"><span class="dot"></span><span>Connecting</span></div>
+        <div class="status-line" id="pill-overlays"><span class="dot"></span><span>Overlays: 0</span></div>
+        <div class="status-line" id="pill-obs"><span class="dot"></span><span>OBS: Offline</span></div>
+        <a href="/" class="nav-back-link">&larr; Overview</a>
+      </div>
+    </aside>
+
+    <!-- Right Area -->
+    <div class="studio-right">
+      <header class="op-header">
+        <div class="op-header-title" id="op-section-title">Live</div>
+
+        <div class="mode-toggle" title="Live pushes edits instantly. Staged holds edits until you push live.">
+          <button id="btn-mode-live" class="active" type="button">Live</button>
+          <button id="btn-mode-staged" type="button">Staged</button>
+        </div>
+
+        <div class="op-actions">
+          <button id="btn-undo" class="btn btn-ghost btn-sm" type="button" title="Undo (Ctrl+Z)">Undo</button>
+          <button id="btn-push-live" class="btn btn-live btn-sm push-live-auto" type="button" title="Push staged changes live (P)">Push Live</button>
+          <a href="/overlay" target="_blank" rel="noopener" class="btn btn-primary btn-sm">Open Overlay</a>
+        </div>
+      </header>
+
+      <div id="staged-banner" class="staged-banner">
+        <span>Staged mode — viewers will not see edits until you push live.</span>
+        <div style="display:flex;gap:8px;">
+          <button id="btn-discard-draft" class="btn btn-sm btn-danger" type="button">Discard</button>
+          <button id="btn-push-banner" class="btn btn-sm btn-live" type="button">Push Live (P)</button>
+        </div>
+      </div>
+
+      <div class="op-shell">
+        <main class="op-main">
+          <section class="op-panel active" id="panel-live"></section>
+          <section class="op-panel" id="panel-banners"></section>
+          <section class="op-panel" id="panel-graphics"></section>
+          <section class="op-panel" id="panel-standings"></section>
+          <section class="op-panel" id="panel-teams"></section>
+          <section class="op-panel" id="panel-cs"></section>
+          <section class="op-panel" id="panel-obs"></section>
+        </main>
+
+        <!-- Minimal Right Rail: Preview + 6 Core Scenes + collapsed extras -->
+        <aside class="op-sidebar">
+          <div class="rail-section">
+            <div class="rail-head">
+              <span class="rail-title">Preview</span>
+              <a href="/overlay" target="_blank" rel="noopener" class="rail-link">Pop out ↗</a>
+            </div>
+            <div class="preview-box">
+              <div class="preview-frame-wrap">
+                <iframe id="preview-iframe" src="/overlay?preview=1&bg=dark" title="Live OBS Viewer Preview"></iframe>
+              </div>
+              <div id="theme-preview-banner" class="theme-preview-banner">
+                <span id="theme-preview-label">Previewing</span>
+                <div style="display:flex;gap:4px;">
+                  <button id="btn-preview-activate" class="btn btn-sm btn-live" type="button">Activate</button>
+                  <button id="btn-preview-stop" class="btn btn-sm" type="button">Exit</button>
+                </div>
+              </div>
+              <div class="preview-foot">
+                <span style="font-size:11px;color:var(--ui-text-muted);">BG</span>
+                <div class="bg-swatches" id="bg-swatches">
+                  <button class="bg-swatch active" data-bg="dark" type="button">Dark</button>
+                  <button class="bg-swatch" data-bg="green" type="button">Green</button>
+                  <button class="bg-swatch" data-bg="blue" type="button">Blue</button>
+                  <button class="bg-swatch" data-bg="checker" type="button">Grid</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="rail-section" id="scene-presets">
+            <div class="rail-head">
+              <span class="rail-title">Scenes</span>
+              <button id="btn-play-transition" class="btn btn-ghost btn-sm" type="button" title="Play transition on all overlays">Stinger</button>
+            </div>
+            <div class="preset-grid">
+              <button class="btn btn-sm" data-preset="hud" type="button"><span>HUD</span></button>
+              <button class="btn btn-sm" data-preset="scene:starting" type="button"><span>Starting</span></button>
+              <button class="btn btn-sm" data-preset="standings" type="button"><span>Standings</span><span class="btn-kbd">S</span></button>
+              <button class="btn btn-sm" data-preset="booyah" type="button"><span>Booyah!</span><span class="btn-kbd">B</span></button>
+              <button class="btn btn-sm" data-preset="mvp" type="button"><span>MVP</span></button>
+              <button class="btn btn-sm btn-danger" data-preset="clean" type="button"><span>Hide All</span></button>
+            </div>
+
+            <details class="rail-details" style="margin-top:4px;">
+              <summary>More scenes</summary>
+              <div class="preset-grid">
+                <button class="btn btn-sm" data-preset="scene:caster" type="button"><span>Caster Solo</span><span class="btn-kbd">C</span></button>
+                <button class="btn btn-sm" data-preset="scene:caster2" type="button"><span>Caster Duo</span></button>
+                <button class="btn btn-sm" data-preset="scene:mapview" type="button"><span>Map View</span><span class="btn-kbd">M</span></button>
+                <button class="btn btn-sm" data-preset="scene:slotlist" type="button"><span>Slot List</span></button>
+                <button class="btn btn-sm" data-preset="cs" type="button"><span>Clash Squad</span></button>
+                <button class="btn btn-sm" data-preset="brb" type="button"><span>BRB</span></button>
+                <button class="btn btn-sm" data-preset="banner" type="button"><span>Banner</span></button>
+                <button class="btn btn-sm" data-preset="lowerthird" type="button"><span>Lower 3rd</span><span class="btn-kbd">L</span></button>
+              </div>
+            </details>
+          </div>
+
+          <div class="rail-section">
+            <details class="rail-details">
+              <summary>Layers</summary>
+              <div class="layer-grid" id="layer-toggles"></div>
+            </details>
+          </div>
+
+          <div class="rail-section">
+            <details class="rail-details">
+              <summary>Shortcuts</summary>
+              <div class="shortcut-list">
+                <div class="shortcut-item"><span class="kbd">0–6</span><span>Zone</span></div>
+                <div class="shortcut-item"><span class="kbd">Space</span><span>Timer</span></div>
+                <div class="shortcut-item"><span class="kbd">P</span><span>Push</span></div>
+                <div class="shortcut-item"><span class="kbd">B</span><span>Booyah</span></div>
+                <div class="shortcut-item"><span class="kbd">S</span><span>Standings</span></div>
+                <div class="shortcut-item"><span class="kbd">T</span><span>Top bar</span></div>
+                <div class="shortcut-item"><span class="kbd">L</span><span>Lower 3rd</span></div>
+                <div class="shortcut-item"><span class="kbd">M</span><span>Map</span></div>
+                <div class="shortcut-item"><span class="kbd">C</span><span>Caster</span></div>
+                <div class="shortcut-item"><span class="kbd">Ctrl+Z</span><span>Undo</span></div>
+              </div>
+            </details>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container"></div>
+
+  <script type="module" src="/js/fx.js"></script>
+  <script type="module" src="/js/operator.js"></script>
+</body>
+</html>

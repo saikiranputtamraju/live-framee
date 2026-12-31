@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LiveFrame.OBS Studio</title>
+  <meta name="description" content="Simple live broadcast overlay studio for OBS Studio with real-time operator controls and transparent 1920x1080 overlays." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/studio.css" />
+</head>
+<body>
+  <header class="hub-header">
+    <a href="/" class="hub-brand">LiveFrame.OBS Studio</a>
+    <nav class="hub-nav" aria-label="Primary">
+      <a href="#urls">Broadcast URLs</a>
+      <a href="#setup">OBS Setup</a>
+    </nav>
+    <a href="/operator" class="btn btn-primary">Open Studio</a>
+  </header>
+
+  <main class="hub-wrap">
+    <section class="hub-hero">
+      <div>
+        <h1 class="hub-h1">Clean live overlays for OBS Studio</h1>
+        <p class="hub-lead">
+          Control scores, teams, logos, banners, and alerts privately from the operator console while OBS displays one transparent 1920&times;1080 overlay.
+        </p>
+        <div class="hub-cta-row">
+          <a href="/operator" class="btn btn-primary">Open Studio</a>
+          <a href="/overlay" target="_blank" rel="noopener" class="btn">Open Overlay</a>
+        </div>
+        <div id="hub-status" class="hub-meta-strip"></div>
+      </div>
+
+      <div class="hub-preview">
+        <iframe src="/overlay?preview=1&bg=dark" title="Live Overlay Preview"></iframe>
+      </div>
+    </section>
+
+    <section class="hub-section" id="urls">
+      <h2 class="hub-section-title">Your 2 Broadcast URLs</h2>
+      <p class="hub-section-sub">Keep Operator private. Add the Broadcast Overlay as one Browser Source in OBS Studio.</p>
+      <div id="hub-primary-urls"></div>
+
+      <details class="hub-details">
+        <summary>All individual scene URLs (optional)</summary>
+        <div id="hub-extra-urls"></div>
+      </details>
+    </section>
+
+    <section class="hub-section" id="setup">
+      <h2 class="hub-section-title">OBS Browser Source setup</h2>
+      <p class="hub-section-sub">Use these settings for smooth, flicker-free transparent playback.</p>
+      <div class="spec-row">
+        <div class="spec-item">
+          <strong>1920 &times; 1080 · 60 FPS</strong>
+          <span>Standard Full HD canvas resolution</span>
+        </div>
+        <div class="spec-item">
+          <strong>Keep source active</strong>
+          <span>Uncheck Shutdown when not visible</span>
+        </div>
+        <div class="spec-item">
+          <strong>No auto-refresh</strong>
+          <span>Uncheck Refresh when scene becomes active</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="hub-footer">
+    <span>LiveFrame.OBS Studio</span>
+    <span>Real-time OBS broadcast console</span>
+  </footer>
+
+  <div id="toast-container"></div>
+
+  <script type="module">
+    const origin = window.location.origin;
+    const primaryLinks = [
+      {
+        name: '1. Operator Controls (Private)',
+        url: `${origin}/operator`,
+        cls: 'is-primary',
+        action: 'Open',
+      },
+      {
+        name: '2. OBS Overlay & Casters Join (1920×1080 Transparent)',
+        url: `${origin}/overlay`,
+        cls: 'is-highlight',
+        action: 'Open',
+      },
+    ];
+
+    const extraLinks = [
+      { name: 'In-Match HUD', url: `${origin}/overlay?mode=hud` },
+      { name: 'Gameplay Overlay (Top Bar + Side Board + Facecam)', url: `${origin}/overlay?mode=gameplay` },
+      { name: 'Facecam Only', url: `${origin}/overlay?mode=facecam` },
+      { name: 'Starting Soon Scene', url: `${origin}/overlay?mode=starting` },
+      { name: 'Caster Solo Desk', url: `${origin}/overlay?mode=caster` },
+      { name: 'Caster Duo Desk', url: `${origin}/overlay?mode=caster2` },
+      { name: 'Map View Scene', url: `${origin}/overlay?mode=mapview` },
+      { name: 'Slot List Reveal', url: `${origin}/overlay?mode=slotlist` },
+      { name: 'BRB / Countdown', url: `${origin}/overlay?mode=brb` },
+      { name: 'Fullscreen Banner / MP4', url: `${origin}/overlay?mode=banner` },
+      { name: 'Overall Standings', url: `${origin}/overlay?mode=standings` },
+      { name: 'Match Results', url: `${origin}/overlay?mode=matchresults` },
+      { name: 'Booyah! Celebration', url: `${origin}/overlay?mode=booyah` },
+      { name: 'MVP Spotlight', url: `${origin}/overlay?mode=mvp` },
+      { name: 'Clash Squad 4v4', url: `${origin}/overlay?mode=clashsquad` },
+    ];
+
+    const renderRows = (items) => items.map((l) => `
+      <div class="url-row ${l.cls || ''}">
+        <div class="url-info">
+          <div class="url-name">${l.name}</div>
+          <span class="url-code">${l.url}</span>
+        </div>
+        <div class="url-btns">
+          <button class="btn btn-sm" data-copy="${l.url}" type="button">Copy</button>
+          <a class="btn btn-sm" href="${l.url}" target="_blank" rel="noopener">${l.action || 'Open'}</a>
+        </div>
+      </div>
+    `).join('');
+
+    document.getElementById('hub-primary-urls').innerHTML = renderRows(primaryLinks);
+    document.getElementById('hub-extra-urls').innerHTML = renderRows(extraLinks);
+
+    document.querySelectorAll('[data-copy]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(btn.dataset.copy);
+        } catch {}
+        const t = document.createElement('div');
+        t.className = 'toast ok';
+        t.textContent = 'Copied URL';
+        document.getElementById('toast-container').appendChild(t);
+        setTimeout(() => t.remove(), 2000);
+      });
+    });
+
+    fetch('/api/health').then((r) => r.json()).then((d) => {
+      const s = document.getElementById('hub-status');
+      s.innerHTML = [
+        `<span class="pill ok"><span class="dot"></span>Ready</span>`,
+        `<span aria-hidden="true">·</span>`,
+        `<span>Overlays: ${d.clients?.overlays || 0}</span>`,
+        `<span aria-hidden="true">·</span>`,
+        `<span>Operators: ${d.clients?.operators || 0}</span>`,
+      ].join('');
+    }).catch(() => {});
+  </script>
+</body>
+</html>

@@ -1,0 +1,124 @@
+/* LiveFrame.OBS Studio — Clean Unified Design Tokens */
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&family=Teko:wght@500;600;700&display=swap');
+
+:root {
+  /* Clean Matte Graphite Studio Palette */
+  --ui-bg: #0f0f12;
+  --ui-sidebar: #141417;
+  --ui-surface: #18181c;
+  --ui-surface-2: #1f1f24;
+  --ui-surface-hover: #25252b;
+  --ui-input-bg: #111114;
+
+  --ui-border: #27272d;
+  --ui-border-strong: #35353e;
+
+  --ui-text: #f4f4f5;
+  --ui-text-secondary: #b4b4bc;
+  --ui-text-muted: #7c7c86;
+
+  /* Single Focused Accent (Warm Studio Gold) */
+  --ui-accent: #f0b429;
+  --ui-accent-hover: #f7c948;
+  --ui-accent-soft: rgba(240, 180, 41, 0.14);
+  --ui-on-accent: #14110b;
+
+  /* Semantic Status Colors */
+  --ui-live: #22c55e;
+  --ui-live-soft: rgba(34, 197, 94, 0.14);
+  --ui-warn: #f0b429;
+  --ui-warn-soft: rgba(240, 180, 41, 0.14);
+  --ui-danger: #ef4444;
+  --ui-danger-soft: rgba(239, 68, 68, 0.15);
+  --ui-info: #94a3b8;
+
+  /* Clean Typography */
+  --ui-font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --ui-font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --ui-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Consistent Radii & Motion */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 12px;
+  --r-pill: 999px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Overlay Compatibility Tokens */
+  --ff-bg-deep: #0b0d10;
+  --ff-bg-panel: #15171c;
+  --ff-bg-elevated: #1c1f26;
+  --ff-bg-card: #1f222a;
+  --ff-bg-plate: rgba(12, 14, 18, 0.94);
+  --ff-bg-plate-soft: rgba(20, 23, 29, 0.88);
+
+  --ff-border: #27272d;
+  --ff-border-strong: #3a3a44;
+
+  --ff-text: #f4f4f5;
+  --ff-text-muted: #a1a1aa;
+  --ff-text-dim: #71717a;
+
+  --ff-accent: #f0b429;
+  --ff-accent-hot: #d97706;
+  --ff-accent-soft: rgba(240, 180, 41, 0.14);
+  --ff-danger: #ef4444;
+  --ff-danger-soft: rgba(239, 68, 68, 0.16);
+  --ff-alive: #22c55e;
+  --ff-alive-soft: rgba(34, 197, 94, 0.15);
+  --ff-knocked: #f0b429;
+  --ff-info: #94a3b8;
+
+  /* Broadcast Overlay Fonts */
+  --font-display: 'Teko', 'Rajdhani', 'Arial Narrow', sans-serif;
+  --font-hud: 'Rajdhani', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+
+  /* Active Theme Defaults (overridden by state.theme on /overlay) */
+  --th-bg: #0c0d10;
+  --th-surface: #15171c;
+  --th-surface-soft: #1d2027;
+  --th-border: rgba(255, 255, 255, 0.1);
+  --th-border-strong: rgba(255, 255, 255, 0.2);
+  --th-text: #f4f4f5;
+  --th-text-muted: #a1a1aa;
+  --th-text-dim: #71717a;
+  --th-accent: #f0b429;
+  --th-accent-hot: #d97706;
+  --th-danger: #ef4444;
+  --th-alive: #22c55e;
+  --th-knocked: #f0b429;
+  --th-info: #94a3b8;
+  --th-on-accent: #14110b;
+  --th-font-display: var(--font-display);
+  --th-font-hud: var(--font-hud);
+  --th-font-body: var(--font-body);
+
+  --chamfer-sm: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  --chamfer-md: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+  --chamfer-skew: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  --chamfer-right: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%);
+  --chamfer-left: polygon(12px 0, 100% 0, 100% 100%, 0 100%, 0 12px);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.team-badge-svg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.team-badge-img {
+  display: block;
+  border-radius: 6px;
+  flex-shrink: 0;
+}

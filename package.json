@@ -1,0 +1,22 @@
+{
+  "name": "quill-ff-obs-studio",
+  "version": "1.0.0",
+  "description": "Free Fire Tournament Operating WebSocket OBS Overlay Studio — Separate Operator Control & Clean Transparent Viewer Overlays",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "build": "npm run check",
+    "lint": "npm run check",
+    "check": "node --check server.js && node --check public/js/shared.js && node --check public/js/ws-client.js && node --check public/js/green-screen.js && node --check public/js/rtc-live.js && node --check public/js/obs-client.js && node --check public/js/scene-transition.js && node --check public/js/overlay.js && node --check public/js/operator.js && node --check public/js/fx.js"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.5.0",
+    "express": "^5.1.0",
+    "ws": "^8.18.3"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

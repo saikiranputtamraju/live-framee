@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+  <title>LiveFrame.OBS Studio · Live Overlay</title>
+  <meta name="description" content="Clean transparent 1920x1080 live broadcast overlay for OBS Studio Browser Source." />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/overlay.css" />
+</head>
+<body>
+  <div id="stage-viewport">
+    <div id="stage">
+      <!-- Top Match Bar -->
+      <div id="layer-topbar" class="ov-layer"></div>
+
+      <!-- Live Kill / Elimination Alert Feed -->
+      <div id="layer-alerts"></div>
+
+      <!-- Top-of-Screen Team Eliminated Banner -->
+      <div id="layer-elim-banner" aria-live="polite"></div>
+
+      <!-- Live Side Team Board (FFWS style) -->
+      <div id="layer-sideboard" class="ov-layer"></div>
+
+      <!-- Top Alive Teams Strip (Horizontal Last-Teams Cards) -->
+      <div id="layer-topteams" class="ov-layer"></div>
+
+      <!-- Transparent Gameplay Facecam Overlay -->
+      <div id="layer-facecam" class="ov-layer"></div>
+
+      <!-- Clash Squad 4v4 HUD -->
+      <div id="layer-clashsquad" class="ov-layer"></div>
+
+      <!-- Head-to-Head Comparison -->
+      <div id="layer-h2h" class="ov-layer"></div>
+
+      <!-- Lower Third -->
+      <div id="layer-lowerthird" class="ov-layer"></div>
+
+      <!-- Map Badge -->
+      <div id="layer-mapbadge" class="ov-layer"></div>
+
+      <!-- Scrolling Broadcast Ticker -->
+      <div id="layer-ticker" class="ov-layer"></div>
+
+      <!-- Fullscreen Overall / Match Standings -->
+      <div id="layer-standings" class="ov-layer"></div>
+
+      <!-- Fullscreen MVP Spotlight -->
+      <div id="layer-mvp" class="ov-layer"></div>
+
+      <!-- Fullscreen Booyah! Celebration -->
+      <div id="layer-booyah" class="ov-layer"></div>
+
+      <!-- Fullscreen Starting Soon / Intermission -->
+      <div id="layer-brb" class="ov-layer"></div>
+
+      <!-- Fullscreen Imported Banner / MP4 Video Player -->
+      <div id="layer-banner" class="ov-layer"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/overlay.js"></script>
+</body>
+</html>
