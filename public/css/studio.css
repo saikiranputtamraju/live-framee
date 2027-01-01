@@ -2322,6 +2322,316 @@ input[type="checkbox"] { accent-color: var(--ui-accent); width: 15px; height: 15
   color: #0b0e14;
 }
 
+/* ===== Interactive Real In-Game Map Crop Workbench & OBS Fit ===== */
+.mv-setup-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+@media (max-width: 780px) {
+  .mv-setup-grid { grid-template-columns: 1fr; }
+}
+.mv-setup-card {
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface-2);
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mv-setup-card.is-obs {
+  border-color: color-mix(in srgb, var(--ui-accent) 42%, var(--ui-border));
+}
+.mv-setup-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ui-text);
+}
+.mv-setup-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ui-text-muted);
+}
+.mv-setup-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+.mv-setup-badge.ok {
+  background: rgba(16, 217, 140, 0.18);
+  color: #34d399;
+}
+
+.mv-crop-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.9fr);
+  gap: 10px;
+  align-items: stretch;
+  margin-bottom: 10px;
+}
+@media (max-width: 860px) {
+  .mv-crop-workbench { grid-template-columns: 1fr; }
+}
+.mv-crop-stage-wrap,
+.mv-crop-result-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.mv-crop-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ui-text-dim);
+}
+.mv-crop-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--ui-border-strong);
+  background:
+    linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 12.5% 12.5%,
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 12.5% 12.5%,
+    radial-gradient(circle at 50% 50%, rgba(30, 41, 59, 0.85), #090c12 85%);
+  cursor: crosshair;
+  user-select: none;
+  touch-action: none;
+}
+.mv-crop-stage.is-snip-mode .mv-crop-rect {
+  pointer-events: none;
+  border-style: dashed;
+}
+.mv-crop-stage img,
+.mv-crop-stage video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+.mv-crop-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 4px;
+  padding: 12px;
+  font-size: 11px;
+  color: var(--ui-text-dim);
+  pointer-events: none;
+}
+.mv-crop-empty strong {
+  color: var(--ui-text-secondary);
+  font-size: 12px;
+}
+.mv-crop-mask {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.mv-crop-rect {
+  position: absolute;
+  border: 2px solid var(--ui-accent, #ffaa00);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.62);
+  cursor: move;
+  pointer-events: auto;
+}
+.mv-crop-rect::before,
+.mv-crop-rect::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+.mv-crop-rect::before {
+  inset: 33.33% 0;
+  border-top: 1px dashed rgba(255, 255, 255, 0.22);
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.22);
+}
+.mv-crop-rect::after {
+  inset: 0 33.33%;
+  border-left: 1px dashed rgba(255, 255, 255, 0.22);
+  border-right: 1px dashed rgba(255, 255, 255, 0.22);
+}
+.mv-crop-handle {
+  position: absolute;
+  background: var(--ui-accent, #ffaa00);
+  border: 1.5px solid #0b0e14;
+  border-radius: 3px;
+  z-index: 4;
+}
+.mv-crop-handle.is-t {
+  top: -5px;
+  left: 50%;
+  width: 30px;
+  height: 8px;
+  transform: translateX(-50%);
+  cursor: ns-resize;
+}
+.mv-crop-handle.is-b {
+  bottom: -5px;
+  left: 50%;
+  width: 30px;
+  height: 8px;
+  transform: translateX(-50%);
+  cursor: ns-resize;
+}
+.mv-crop-handle.is-l {
+  left: -5px;
+  top: 50%;
+  width: 8px;
+  height: 30px;
+  transform: translateY(-50%);
+  cursor: ew-resize;
+}
+.mv-crop-handle.is-r {
+  right: -5px;
+  top: 50%;
+  width: 8px;
+  height: 30px;
+  transform: translateY(-50%);
+  cursor: ew-resize;
+}
+.mv-crop-handle.is-nw { top: -6px; left: -6px; width: 12px; height: 12px; cursor: nwse-resize; }
+.mv-crop-handle.is-ne { top: -6px; right: -6px; width: 12px; height: 12px; cursor: nesw-resize; }
+.mv-crop-handle.is-sw { bottom: -6px; left: -6px; width: 12px; height: 12px; cursor: nesw-resize; }
+.mv-crop-handle.is-se { bottom: -6px; right: -6px; width: 12px; height: 12px; cursor: nwse-resize; }
+
+.mv-crop-rect-tag {
+  position: absolute;
+  top: 5px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.78);
+  color: var(--ui-accent, #ffaa00);
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--ui-font-mono);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.mv-crop-result-box {
+  position: relative;
+  width: 100%;
+  flex: 1;
+  min-height: 120px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 2px solid color-mix(in srgb, var(--ui-accent, #ffaa00) 70%, transparent);
+  background: #07090e;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mv-crop-result-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.mv-crop-result-inner img,
+.mv-crop-result-inner video {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: fill;
+  transform-origin: center center;
+}
+.mv-crop-obs-bar {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mv-crop-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Fullscreen Snipping Tool Modal */
+.mv-snip-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(5, 7, 11, 0.96);
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px 18px;
+}
+.mv-snip-modal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-strong);
+}
+.mv-snip-modal-title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.mv-snip-modal-title strong {
+  font-size: 13px;
+  color: var(--ui-text);
+}
+.mv-snip-modal-title span {
+  font-size: 11px;
+  color: var(--ui-text-muted);
+}
+.mv-snip-modal-canvas {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mv-snip-modal-canvas .mv-crop-stage {
+  width: min(100%, calc((100vh - 112px) * 16 / 9));
+  height: auto;
+  max-width: 100%;
+  max-height: calc(100vh - 112px);
+  aspect-ratio: 16 / 9;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.8);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0.01ms !important;

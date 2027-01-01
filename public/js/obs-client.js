@@ -218,4 +218,112 @@ export class OBSClient {
     this._emit('recordState', this.recording);
     return this.recording;
   }
+
+  async getSceneItems(sceneName) {
+    const target = sceneName || this.currentScene;
+    if (!target) return [];
+    const res = await this.call('GetSceneItemList', { sceneName: target });
+    return Array.isArray(res.sceneItems)
+      ? res.sceneItems.map((it) => ({
+          sceneItemId: it.sceneItemId,
+          sourceName: it.sourceName,
+          inputKind: it.inputKind || it.sourceType || '',
+          sceneItemEnabled: Boolean(it.sceneItemEnabled),
+        }))
+      : [];
+  }
+
+  async getSceneItemTransform(sceneName, sceneItemId) {
+    const res = await this.call('GetSceneItemTransform', {
+      sceneName,
+      sceneItemId: Number(sceneItemId),
+    });
+    return res.sceneItemTransform || {};
+  }
+
+  async getSourceScreenshot(sourceName, { width = 960, format = 'jpg' } = {}) {
+    if (!sourceName) throw new Error('Select an OBS source first');
+    const res = await this.call('GetSourceScreenshot', {
+      sourceName,
+      imageFormat: format,
+      imageWidth: Math.round(Math.min(1920, Math.max(320, Number(width) || 960))),
+      imageCompressionQuality: 78,
+    });
+    return res.imageData || '';
+  }
+
+  async setSceneItemCropAndFit(sceneName, sceneItemId, opts = {}) {
+    const id = Number(sceneItemId);
+    const t = await this.getSceneItemTransform(sceneName, id);
+    const srcW = Math.max(1, Number(t.sourceWidth) || 1920);
+    const srcH = Math.max(1, Number(t.sourceHeight) || 1080);
+
+    const topPct = Math.min(90, Math.max(0, Number(opts.cropTopPct) || 0));
+    const rightPct = Math.min(90, Math.max(0, Number(opts.cropRightPct) || 0));
+    const bottomPct = Math.min(90, Math.max(0, Number(opts.cropBottomPct) || 0));
+    const leftPct = Math.min(90, Math.max(0, Number(opts.cropLeftPct) || 0));
+    const zoom = Math.min(3, Math.max(1, Number(opts.zoom) || 1));
+    const oxPct = Math.min(50, Math.max(-50, Number(opts.offsetX) || 0));
+    const oyPct = Math.min(50, Math.max(-50, Number(opts.offsetY) || 0));
+
+    const cropTop = Math.round((srcH * topPct) / 100);
+    const cropBottom = Math.round((srcH * Math.min(95 - topPct, bottomPct)) / 100);
+    const cropLeft = Math.round((srcW * leftPct) / 100);
+    const cropRight = Math.round((srcW * Math.min(95 - leftPct, rightPct)) / 100);
+
+    const effW = Math.max(1, srcW - cropLeft - cropRight);
+    const effH = Math.max(1, srcH - cropTop - cropBottom);
+
+    const targetX = Number.isFinite(Number(opts.targetX)) ? Number(opts.targetX) : 1030;
+    const targetY = Number.isFinite(Number(opts.targetY)) ? Number(opts.targetY) : 75;
+    const targetW = Math.max(1, Number(opts.targetW) || 840);
+    const targetH = Math.max(1, Number(opts.targetH) || 800);
+
+    // Fit cropped region into the target Map View window (cover when zooming, contain at 1x)
+    const containScale = Math.min(targetW / effW, targetH / effH);
+    const finalScale = containScale * zoom;
+    const drawW = effW * finalScale;
+    const drawH = effH * finalScale;
+
+    const positionX = Math.round(targetX + (targetW - drawW) / 2 + (targetW * oxPct) / 100);
+    const positionY = Math.round(targetY + (targetH - drawH) / 2 + (targetH * oyPct) / 100);
+
+    await this.call('SetSceneItemTransform', {
+      sceneName,
+      sceneItemId: id,
+      sceneItemTransform: {
+        alignment: 5, // Top-Left origin
+        boundsType: 'OBS_BOUNDS_NONE',
+        positionX,
+        positionY,
+        scaleX: finalScale,
+        scaleY: finalScale,
+        cropTop,
+        cropRight,
+        cropBottom,
+        cropLeft,
+      },
+    });
+    await this.call('SetSceneItemEnabled', {
+      sceneName,
+      sceneItemId: id,
+      sceneItemEnabled: true,
+    }).catch(() => {});
+
+    return { cropTop, cropRight, cropBottom, cropLeft, positionX, positionY, scale: finalScale, effW, effH };
+  }
+
+  async resetSceneItemCrop(sceneName, sceneItemId) {
+    const id = Number(sceneItemId);
+    await this.call('SetSceneItemTransform', {
+      sceneName,
+      sceneItemId: id,
+      sceneItemTransform: {
+        cropTop: 0,
+        cropRight: 0,
+        cropBottom: 0,
+        cropLeft: 0,
+      },
+    });
+  }
 }

@@ -343,6 +343,13 @@ export function createDefaultMapViewScene() {
     bannerFit: 'contain',  // 'contain' | 'cover'
     bannerRotateSec: 8,    // seconds per banner when multiple are uploaded
     bannerUrls: [],        // uploaded banner image/video URLs shown when casters are absent
+    cropTop: 0,            // manual map crop % (0..45)
+    cropRight: 0,
+    cropBottom: 0,
+    cropLeft: 0,
+    cropZoom: 1,           // zoom multiplier (1..3)
+    cropOffsetX: 0,        // pan offset % (-50..50)
+    cropOffsetY: 0,
   };
 }
 
@@ -1069,6 +1076,13 @@ export function ensureStateDefaults(candidate) {
       bannerUrls: Array.isArray(rawMapView.bannerUrls)
         ? rawMapView.bannerUrls.filter((u) => typeof u === 'string' && u.trim()).slice(0, 12)
         : [],
+      cropTop: Number.isFinite(Number(rawMapView.cropTop)) ? Math.min(90, Math.max(0, Math.round(Number(rawMapView.cropTop)))) : 0,
+      cropRight: Number.isFinite(Number(rawMapView.cropRight)) ? Math.min(90, Math.max(0, Math.round(Number(rawMapView.cropRight)))) : 0,
+      cropBottom: Number.isFinite(Number(rawMapView.cropBottom)) ? Math.min(90, Math.max(0, Math.round(Number(rawMapView.cropBottom)))) : 0,
+      cropLeft: Number.isFinite(Number(rawMapView.cropLeft)) ? Math.min(90, Math.max(0, Math.round(Number(rawMapView.cropLeft)))) : 0,
+      cropZoom: Number.isFinite(Number(rawMapView.cropZoom)) ? Math.min(3, Math.max(1, Number(Number(rawMapView.cropZoom).toFixed(2)))) : 1,
+      cropOffsetX: Number.isFinite(Number(rawMapView.cropOffsetX)) ? Math.min(50, Math.max(-50, Math.round(Number(rawMapView.cropOffsetX)))) : 0,
+      cropOffsetY: Number.isFinite(Number(rawMapView.cropOffsetY)) ? Math.min(50, Math.max(-50, Math.round(Number(rawMapView.cropOffsetY)))) : 0,
     },
     slotlist: {
       ...defScenes.slotlist,
@@ -1257,10 +1271,10 @@ export function createDefaultState() {
       zoneIndex: 4,
       zoneLabel: 'ZONE 4',
       zoneStatus: 'SHRINKING',
-      zoneTimerSec: 82,
+      zoneTimerSec: 0,
       zoneRunning: false,
       timerUpdatedAt: Date.now(),
-      matchTimeSec: 814,
+      matchTimeSec: 0,
       totalAliveOverride: null,
       showTopBar: true,
       showSideBoard: true,

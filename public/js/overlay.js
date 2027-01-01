@@ -312,13 +312,17 @@ function setVisible(node, visible) {
   node.classList.toggle('visible', Boolean(visible));
 }
 
-function computeZoneTimeRemaining(match) {
-  let secs = Number(match?.zoneTimerSec) || 0;
+function computeMatchElapsed(match) {
+  let secs = Number(match?.matchTimeSec) || 0;
   if (match?.zoneRunning && match?.timerUpdatedAt) {
     const elapsed = (Date.now() - Number(match.timerUpdatedAt)) / 1000;
-    secs = Math.max(0, secs - elapsed);
+    secs = Math.max(0, secs + elapsed);
   }
   return secs;
+}
+
+function computeZoneTimeRemaining(match) {
+  return computeMatchElapsed(match);
 }
 
 function computeBrbRemaining(brb) {
@@ -387,8 +391,8 @@ function renderTopBar(state) {
   const t = state.tournament || {};
   const m = state.match || {};
   const summary = getAliveSummary(state.teams);
-  const zoneSecs = computeZoneTimeRemaining(m);
-  const isCritical = m.zoneStatus === 'CRITICAL' || m.zoneStatus === 'FINAL' || zoneSecs <= 15;
+  const matchSecs = computeMatchElapsed(m);
+  const isFinished = m.phase === 'FINISHED';
   const phaseLive = m.phase === 'LIVE';
 
   const activeTh = resolveEffectiveTheme(state);
@@ -416,9 +420,9 @@ function renderTopBar(state) {
       </div>
     </div>
     <div class="tb-right">
-      <div class="tb-chip ${isCritical ? 'zone-critical' : ''}">
-        <span class="tb-chip-label">${escapeHtml(m.zoneLabel || 'ZONE 1')} • ${escapeHtml(m.zoneStatus || 'SAFE')}</span>
-        <span class="tb-chip-val" id="live-zone-clock">${formatClock(zoneSecs)}</span>
+      <div class="tb-chip ${isFinished ? 'accent' : ''}">
+        <span class="tb-chip-label">${isFinished ? 'FINAL TIME' : 'MATCH TIMER'}</span>
+        <span class="tb-chip-val" id="live-zone-clock">${formatClock(matchSecs)}</span>
       </div>
       <div class="tb-stat-group">
         <div class="tb-stat">
@@ -883,8 +887,10 @@ function resolveMapViewCasterMode(mv) {
   const slots = getActiveRtcSlots();
   const hasA = slots.includes('casterA');
   const hasB = slots.includes('casterB');
+  const hasFacecam = slots.includes('facecam');
   if (hasA && hasB) return 'duo';
-  if (hasA || hasB) return 'solo';
+  if (hasFacecam && hasB && !hasA) return 'duo';
+  if (hasA || hasB || hasFacecam) return 'solo';
   return 'none';
 }
 
@@ -1662,14 +1668,38 @@ function renderMapBadge(state) {
   if (!show) return;
   const m = state.match || {};
   const t = state.tournament || {};
-  const matchNum = String(m.number || 1).padStart(2, '0');
-  const totalMatches = String(t.totalMatches || 6).padStart(2, '0');
+  const scr = state.scrims || {};
+  const activeTh = resolveEffectiveTheme(state);
+  const isScrims = MODE === 'scrims';
+  const matchNum = Number(m.number) || 1;
   const mapName = String(m.map || 'BERMUDA').toUpperCase();
+  const logoUrl = sanitizeMediaUrl(
+    isScrims
+      ? (scr.logoUrl || '')
+      : (state.media?.officialLogoUrl || activeTh?.branding?.orgLogo || activeTh?.assets?.logoUrl || t.logoUrl || '')
+  );
+  const fallbackShort = escapeHtml((isScrims ? (scr.title || 'SC') : (t.shortName || t.name || 'FF')).slice(0, 4).toUpperCase());
+  const logoMarkup = logoUrl
+    ? `<img src="${escapeHtml(logoUrl)}" class="mb-logo-img" alt="" />`
+    : `<div class="mb-logo-emblem" aria-hidden="true">
+        <svg viewBox="0 0 64 56" width="52" height="46" fill="none">
+          <path d="M32 3L55 15L58 31L46 47L32 53L18 47L6 31L9 15L32 3Z" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/>
+          <path d="M32 10L48 19L50 30L41 42L32 46L23 42L14 30L16 19L32 10Z" fill="currentColor" fill-opacity="0.16"/>
+        </svg>
+        <span class="mb-logo-short">${fallbackShort}</span>
+      </div>`;
+
   el.mapBadge.innerHTML = `
-    <div class="map-badge">
-      <span class="mb-match">MATCH <strong>${matchNum}</strong><span class="mb-sep">/ ${totalMatches}</span></span>
-      <span class="mb-divider" aria-hidden="true"></span>
-      <span class="mb-map">${escapeHtml(mapName)}</span>
+    <div class="map-badge" data-map="${escapeHtml(mapName)}">
+      <div class="mb-wedge-left" aria-hidden="true"></div>
+      <div class="mb-wedge-right" aria-hidden="true"></div>
+      <div class="mb-body">
+        <div class="mb-logo-slot">${logoMarkup}</div>
+        <div class="mb-text-slot">
+          <span class="mb-match-text">Match ${matchNum}</span>
+        </div>
+      </div>
+      <div class="mb-bottom-glow" aria-hidden="true"></div>
     </div>
   `;
 }
@@ -3300,6 +3330,73 @@ function renderMapViewScene(root, state, h) {
   wrap.classList.toggle('mv-has-poster', showPoster);
   wrap.classList.toggle('mv-has-banner', showBanner);
 
+  // Fallback mapping so solo casterB or facecam always appears beside the map
+  const activeRtcSlots = getActiveRtcSlots();
+  const hasRtcA = activeRtcSlots.includes('casterA');
+  const hasRtcB = activeRtcSlots.includes('casterB');
+  const hasRtcFacecam = activeRtcSlots.includes('facecam');
+  const camAMount = wrap.querySelector('.sc-mv-cam-a [data-rtc-slot="casterA"]');
+  if (camAMount) {
+    if (casterMode === 'duo') {
+      if (!hasRtcA && hasRtcFacecam) camAMount.dataset.rtcFallback = 'facecam';
+      else delete camAMount.dataset.rtcFallback;
+    } else if (casterMode === 'solo') {
+      if (!hasRtcA && hasRtcB) camAMount.dataset.rtcFallback = 'casterB';
+      else if (!hasRtcA && hasRtcFacecam) camAMount.dataset.rtcFallback = 'facecam';
+      else delete camAMount.dataset.rtcFallback;
+    } else {
+      delete camAMount.dataset.rtcFallback;
+    }
+  }
+
+  // Apply manual map snip/crop & auto-fit inside the chamfered live map capture window
+  const mvFrame = wrap.querySelector('.sc-mv-frame');
+  if (mvFrame) {
+    const ct = Math.min(90, Math.max(0, Number(mv.cropTop) || 0));
+    const cr = Math.min(90, Math.max(0, Number(mv.cropRight) || 0));
+    const cb = Math.min(90, Math.max(0, Number(mv.cropBottom) || 0));
+    const cl = Math.min(90, Math.max(0, Number(mv.cropLeft) || 0));
+    const zm = Math.min(3, Math.max(1, Number(mv.cropZoom) || 1));
+    const ox = Math.min(50, Math.max(-50, Number(mv.cropOffsetX) || 0));
+    const oy = Math.min(50, Math.max(-50, Number(mv.cropOffsetY) || 0));
+    const isWide = casterMode === 'none' && !showPoster && !showBanner;
+    const targetW = isWide ? 1600 : 840;
+    const targetH = isWide ? 900 : 800;
+    const targetAR = targetW / targetH;
+    const srcAR = 16 / 9;
+
+    const visW = Math.max(5, 100 - cl - cr);
+    const visH = Math.max(5, 100 - ct - cb);
+    const cx = cl + visW / 2;
+    const cy = ct + visH / 2;
+    const tx = 50 - cx;
+    const ty = 50 - cy;
+    const fitScale = Math.min(100 / visW, (srcAR / targetAR) * (100 / visH));
+    const totalScale = fitScale * zm;
+
+    const hasCrop = ct > 0 || cr > 0 || cb > 0 || cl > 0 || zm > 1 || ox !== 0 || oy !== 0;
+    mvFrame.classList.toggle('has-map-crop', hasCrop);
+    mvFrame.style.setProperty('--mv-ct', `${ct}%`);
+    mvFrame.style.setProperty('--mv-cr', `${cr}%`);
+    mvFrame.style.setProperty('--mv-cb', `${cb}%`);
+    mvFrame.style.setProperty('--mv-cl', `${cl}%`);
+    mvFrame.style.setProperty('--mv-tx', `${tx.toFixed(3)}%`);
+    mvFrame.style.setProperty('--mv-ty', `${ty.toFixed(3)}%`);
+    mvFrame.style.setProperty('--mv-scale', `${totalScale.toFixed(4)}`);
+    mvFrame.style.setProperty('--mv-ox', `${ox}%`);
+    mvFrame.style.setProperty('--mv-oy', `${oy}%`);
+
+    const coordsText = isWide
+      ? 'X:160  Y:48  W:1600  H:900'
+      : 'X:1030  Y:75  W:840  H:800';
+    const mvMeta = mvFrame.querySelector('.sc-live-hole-meta');
+    if (mvMeta) {
+      mvMeta.textContent = hasCrop
+        ? `SNIP ${Math.round(visW)}%×${Math.round(visH)}% · ZOOM ${zm.toFixed(1)}x · ${coordsText}`
+        : coordsText;
+    }
+  }
+
   // Hydrate left-side no-caster banner(s)
   const bannerBox = wrap.querySelector('.sc-mv-banner');
   const bannerStage = wrap.querySelector('.sc-mv-banner-stage');
@@ -3377,7 +3474,14 @@ function renderMapViewScene(root, state, h) {
   // Caster name tags
   const tagA = wrap.querySelector('.sc-mv-cam-tag-a');
   const tagB = wrap.querySelector('.sc-mv-cam-tag-b');
-  if (tagA) tagA.textContent = (casterMode === 'duo' ? c2.caster1Name : (c1.casterName || c2.caster1Name) || 'CASTER 1').trim();
+  if (tagA) {
+    const onlyB = casterMode === 'solo' && !hasRtcA && hasRtcB;
+    tagA.textContent = (
+      onlyB
+        ? (c2.caster2Name || 'CASTER 2')
+        : (casterMode === 'duo' ? c2.caster1Name : (c1.casterName || c2.caster1Name)) || 'CASTER 1'
+    ).trim();
+  }
   if (tagB) tagB.textContent = (c2.caster2Name || 'CASTER 2').trim();
 
   // 1. Theme art background (image or looping video)
@@ -4090,7 +4194,7 @@ function clearAlerts() {
 setInterval(() => {
   if (!currentState) return;
   const zoneEl = document.getElementById('live-zone-clock');
-  if (zoneEl) zoneEl.textContent = formatClock(computeZoneTimeRemaining(currentState.match));
+  if (zoneEl) zoneEl.textContent = formatClock(computeMatchElapsed(currentState.match));
   const brbEl = document.getElementById('live-brb-clock');
   if (brbEl) brbEl.textContent = formatClock(computeBrbRemaining(currentState.overlay?.brb));
   const bnEl = document.getElementById('live-banner-clock');
@@ -4184,11 +4288,13 @@ document.addEventListener('lf-rtc-slots', () => {
   if (!currentState) return;
   if (currentState.overlay?.activeScene === 'mapview' || MODE === 'mapview') {
     renderCustomScene(currentState);
+    rtcLive?.syncMounts?.();
   } else {
     renderFacecam(currentState);
     if (shouldShowLayer('standings', currentState)) {
       renderStandings(currentState);
     }
+    rtcLive?.syncMounts?.();
   }
 });
 

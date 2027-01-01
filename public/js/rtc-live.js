@@ -9,12 +9,16 @@ const RTC_CONFIG = {
   ],
 };
 
-const SLOT_OPTIONS = [
+const CASTER_SLOT_OPTIONS = [
   { value: 'casterA', label: 'Caster A · Solo / Duo Left / Slot Host', kind: 'camera' },
   { value: 'casterB', label: 'Caster B · Duo Right', kind: 'camera' },
   { value: 'facecam', label: 'Facecam · Gameplay Corner', kind: 'camera' },
-  { value: 'map', label: 'Live Map · Screen Share', kind: 'screen' },
   { value: 'backstage', label: 'Backstage · Standby', kind: 'camera' },
+];
+
+const PRODUCER_SLOT_OPTIONS = [
+  { value: 'map', label: 'Live Map · Screen Share (Producer)', kind: 'screen' },
+  ...CASTER_SLOT_OPTIONS,
 ];
 
 export function initRtcLiveOverlay(sync, {
@@ -24,8 +28,13 @@ export function initRtcLiveOverlay(sync, {
 } = {}) {
   const params = new URLSearchParams(window.location.search);
   const isObs = Boolean(window.obsstudio) || params.get('obs') === '1';
-  const autoOpenJoin = params.get('join') === '1';
-  const canShowJoinUi = !isPreview && !isObs && mode === 'master';
+  const allowMapShare = params.get('producer') === '1'
+    || params.get('role') === 'map'
+    || params.get('mode') === 'mapshare'
+    || mode === 'mapshare';
+  const slotOptions = allowMapShare ? PRODUCER_SLOT_OPTIONS : CASTER_SLOT_OPTIONS;
+  const autoOpenJoin = params.get('join') === '1' || mode === 'mapshare';
+  const canShowJoinUi = !isPreview && !isObs && (mode === 'master' || allowMapShare);
 
   let peers = []; // Array of server peer descriptors
   const remoteStreams = new Map(); // peerId -> MediaStream
@@ -438,7 +447,7 @@ export function initRtcLiveOverlay(sync, {
         vid.srcObject = stream;
       }
 
-      const fitMode = slot === 'map' || peer.kind === 'screen' ? 'contain' : 'cover';
+      const fitMode = slot === 'map' ? 'fill' : (peer.kind === 'screen' ? 'contain' : 'cover');
       const isMirrored = Boolean(peer.mirror) && peer.kind !== 'screen' && slot !== 'map';
       vid.style.objectFit = fitMode;
       vid.classList.toggle('mirrored', isMirrored);
@@ -536,7 +545,7 @@ export function initRtcLiveOverlay(sync, {
   let idleTimer = null;
   let noticeTimer = null;
   let drawerOpen = false;
-  let draftKind = 'camera'; // 'camera' | 'screen'
+  let draftKind = allowMapShare ? 'screen' : 'camera'; // 'camera' | 'screen'
 
   function showNotice(text) {
     if (!noticeEl) return;
@@ -652,7 +661,11 @@ export function initRtcLiveOverlay(sync, {
       goBtn.textContent = 'Connecting...';
     }
 
-    selfSlot = slotSel?.value || (draftKind === 'screen' ? 'map' : 'casterA');
+    if (!allowMapShare) {
+      draftKind = 'camera';
+    }
+    const rawSlot = slotSel?.value || (draftKind === 'screen' ? 'map' : 'casterA');
+    selfSlot = (!allowMapShare && rawSlot === 'map') ? 'casterA' : rawSlot;
     selfName = (nameInput?.value || '').trim() || (selfSlot === 'map' ? 'Live Map' : 'Caster');
 
     try {
@@ -816,9 +829,9 @@ export function initRtcLiveOverlay(sync, {
     uiRoot.innerHTML = `
       <div class="rtc-notice" role="status"></div>
 
-      <button type="button" class="rtc-trigger-pill" title="Join as Live Caster or Share Live Map">
+      <button type="button" class="rtc-trigger-pill" title="${allowMapShare ? 'Producer Live Map Screen Share' : 'Join as Live Caster (Camera & Mic)'}">
         <span class="rtc-dot"></span>
-        <span>Join as Caster / Share Map</span>
+        <span>${allowMapShare ? 'Share Live Map (Producer)' : 'Join as Caster'}</span>
       </button>
 
       <div class="rtc-live-bar">
@@ -830,19 +843,23 @@ export function initRtcLiveOverlay(sync, {
         <button type="button" class="rtc-mini-btn danger" data-rtc-leave>Leave</button>
       </div>
 
-      <div class="rtc-drawer" role="dialog" aria-label="Join Live Broadcast">
+      <div class="rtc-drawer" role="dialog" aria-label="${allowMapShare ? 'Producer Live Map Share' : 'Join as Live Caster'}">
         <div class="rtc-drawer-head">
           <div>
-            <div class="rtc-drawer-title">Join Live Broadcast</div>
-            <div class="rtc-drawer-sub">Stream your webcam or live game map directly into the broadcast.</div>
+            <div class="rtc-drawer-title">${allowMapShare ? 'Producer Live Map Share' : 'Join as Live Caster'}</div>
+            <div class="rtc-drawer-sub">${allowMapShare
+              ? 'Dedicated production link: share the game window straight into Map View.'
+              : 'Connect your camera &amp; microphone. Production controls the map and scenes.'}</div>
           </div>
           <button type="button" class="rtc-close-btn" aria-label="Close">&times;</button>
         </div>
 
+        ${allowMapShare ? `
         <div class="rtc-kind-tabs">
-          <button type="button" class="rtc-kind-tab active" data-kind="camera">Camera &amp; Mic</button>
-          <button type="button" class="rtc-kind-tab" data-kind="screen">Share Live Map / Screen</button>
+          <button type="button" class="rtc-kind-tab active" data-kind="screen">Share Live Map / Screen</button>
+          <button type="button" class="rtc-kind-tab" data-kind="camera">Camera &amp; Mic</button>
         </div>
+        ` : ''}
 
         <div class="rtc-preview-wrap">
           <video class="rtc-self-preview" autoplay playsinline muted></video>
@@ -852,17 +869,17 @@ export function initRtcLiveOverlay(sync, {
         <div class="rtc-form-grid">
           <label class="rtc-field">
             <span>Display Name</span>
-            <input type="text" id="rtc-name-input" placeholder="e.g. Caster Ravi" maxlength="48" />
+            <input type="text" id="rtc-name-input" placeholder="${allowMapShare ? 'e.g. Observer Map' : 'e.g. Caster Ravi'}" maxlength="48" />
           </label>
           <label class="rtc-field">
             <span>Broadcast Slot</span>
             <select id="rtc-slot-select">
-              ${SLOT_OPTIONS.map((o) => `<option value="${o.value}">${o.label}</option>`).join('')}
+              ${slotOptions.map((o) => `<option value="${o.value}">${o.label}</option>`).join('')}
             </select>
           </label>
         </div>
 
-        <div class="rtc-device-row" id="rtc-device-row">
+        <div class="rtc-device-row" id="rtc-device-row" style="display:${allowMapShare && draftKind === 'screen' ? 'none' : 'grid'};">
           <label class="rtc-field">
             <span>Camera</span>
             <select id="rtc-cam-select"><option value="">Default Camera</option></select>
@@ -874,11 +891,11 @@ export function initRtcLiveOverlay(sync, {
         </div>
 
         <div class="rtc-drawer-foot">
-          <button type="button" class="rtc-mini-btn" id="rtc-mirror-btn">Mirror: On</button>
-          <button type="button" class="rtc-mini-btn" id="rtc-gs-btn">Green Screen: Off</button>
+          <button type="button" class="rtc-mini-btn" id="rtc-mirror-btn" style="display:${allowMapShare && draftKind === 'screen' ? 'none' : 'inline-flex'};">Mirror: On</button>
+          <button type="button" class="rtc-mini-btn" id="rtc-gs-btn" style="display:${allowMapShare && draftKind === 'screen' ? 'none' : 'inline-flex'};">Green Screen: Off</button>
           <div style="display:flex;gap:8px;margin-left:auto;">
             <button type="button" class="rtc-mini-btn" id="rtc-cancel-btn">Close</button>
-            <button type="button" class="rtc-go-btn" id="rtc-go-live-btn">Go Live</button>
+            <button type="button" class="rtc-go-btn" id="rtc-go-live-btn">${allowMapShare ? 'Share Live Map' : 'Go Live'}</button>
           </div>
         </div>
       </div>
@@ -906,11 +923,16 @@ export function initRtcLiveOverlay(sync, {
 
     const slotSel = drawer.querySelector('#rtc-slot-select');
     const devRow = drawer.querySelector('#rtc-device-row');
+    const mirrorBtnEl = drawer.querySelector('#rtc-mirror-btn');
+    const goLiveBtnEl = drawer.querySelector('#rtc-go-live-btn');
     drawer.querySelectorAll('.rtc-kind-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (!allowMapShare) return;
         draftKind = btn.dataset.kind;
         drawer.querySelectorAll('.rtc-kind-tab').forEach((b) => b.classList.toggle('active', b === btn));
         if (devRow) devRow.style.display = draftKind === 'screen' ? 'none' : 'grid';
+        if (mirrorBtnEl) mirrorBtnEl.style.display = draftKind === 'screen' ? 'none' : 'inline-flex';
+        if (goLiveBtnEl && !selfPublished) goLiveBtnEl.textContent = draftKind === 'screen' ? 'Share Live Map' : 'Go Live';
         if (draftKind === 'screen' && slotSel) {
           slotSel.value = 'map';
         } else if (draftKind === 'camera' && slotSel && slotSel.value === 'map') {
@@ -936,6 +958,27 @@ export function initRtcLiveOverlay(sync, {
       applyPublisherGreenScreen();
     }
     syncMounts();
+  }
+
+  // Expose active map stream to same-origin operator console Snipping Tool preview
+  try {
+    window.__lfGetMapStream = () => {
+      const resolved = findLivePeerForSlot('map');
+      return resolved?.stream || null;
+    };
+    window.__lfGetScreenStream = () => {
+      const mapResolved = findLivePeerForSlot('map');
+      if (mapResolved?.stream) return { stream: mapResolved.stream, slot: 'map', name: mapResolved.peer?.name || 'Live Map' };
+      for (const p of peers) {
+        if (p.kind === 'screen') {
+          const st = remoteStreams.get(p.clientId);
+          if (st) return { stream: st, slot: p.slot || 'screen', name: p.name || 'Screen Share' };
+        }
+      }
+      return null;
+    };
+  } catch {
+    // ignore
   }
 
   return {

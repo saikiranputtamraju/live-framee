@@ -143,6 +143,1083 @@ let obsStreaming = false;
 let obsRecording = false;
 let healthInfo = { lanUrls: [] };
 let rtcPeers = [];
+let mvObsScene = '';
+let mvObsItems = [];
+let mvObsItemId = '';
+let mvObsPreviewImg = '';
+let mvLocalPreviewStream = null;
+let mvTargetMode = 'split'; // 'split' (X:1030 Y:75 W:840 H:800) | 'wide' (X:160 Y:48 W:1600 H:900)
+let mvMapBroadcastLive = false;
+const mvPubPcs = new Map();
+const mvPubPendingIce = new Map();
+const MV_RTC_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ],
+};
+
+const MV_TARGETS = {
+  split: { label: 'Split Window (X:1030 Y:75 W:840 H:800)', x: 1030, y: 75, w: 840, h: 800 },
+  wide: { label: 'Wide Full Map (X:160 Y:48 W:1600 H:900)', x: 160, y: 48, w: 1600, h: 900 },
+};
+
+function getLiveCasterMapInfo() {
+  const active = (Array.isArray(rtcPeers) ? rtcPeers : []).filter(
+    (p) => p && p.kind !== 'screen' && p.slot !== 'map' && p.slot !== 'backstage' && p.video !== false
+  );
+  const hasA = active.some((p) => p.slot === 'casterA');
+  const hasB = active.some((p) => p.slot === 'casterB');
+  const hasFacecam = active.some((p) => p.slot === 'facecam');
+  const count = (hasA ? 1 : 0) + (hasB ? 1 : 0) + (!hasA && hasFacecam ? 1 : 0);
+  if ((hasA && hasB) || (hasFacecam && hasB && !hasA)) {
+    return { count: 2, mode: 'duo', recommended: 'split', label: '2 Casters Live (Duo) → Split Left + Map Right (840×800)' };
+  }
+  if (count >= 1) {
+    return { count: 1, mode: 'solo', recommended: 'split', label: '1 Caster Live (Solo) → Split Left + Map Right (840×800)' };
+  }
+  return { count: 0, mode: 'none', recommended: 'wide', label: '0 Casters Live → Wide Full Map (1600×900)' };
+}
+
+function closeMvPubPc(viewerId) {
+  const pc = mvPubPcs.get(viewerId);
+  if (pc) {
+    try { pc.close(); } catch {}
+    mvPubPcs.delete(viewerId);
+  }
+  mvPubPendingIce.delete(viewerId);
+}
+
+function closeAllMvPubPcs() {
+  for (const id of Array.from(mvPubPcs.keys())) {
+    closeMvPubPc(id);
+  }
+}
+
+function stopOperatorMapBroadcast({ notifyServer = true } = {}) {
+  mvMapBroadcastLive = false;
+  closeAllMvPubPcs();
+  if (notifyServer) {
+    try { sync.sendRaw({ type: 'rtc_leave' }); } catch {}
+  }
+}
+
+function startOperatorMapBroadcast(stream) {
+  if (!stream || !stream.getVideoTracks?.().some((t) => t.readyState === 'live')) return false;
+  closeAllMvPubPcs();
+  mvMapBroadcastLive = true;
+  sync.sendRaw({
+    type: 'rtc_join',
+    name: 'Production Map',
+    slot: 'map',
+    kind: 'screen',
+    audio: false,
+    video: true,
+    mirror: false,
+    greenScreenApplied: false,
+  });
+  return true;
+}
+
+function stopMvLocalPreview() {
+  if (mvMapBroadcastLive) {
+    stopOperatorMapBroadcast({ notifyServer: true });
+  }
+  if (mvLocalPreviewStream) {
+    try { mvLocalPreviewStream.getTracks().forEach((tr) => tr.stop()); } catch {}
+    mvLocalPreviewStream = null;
+  }
+}
+
+function syncMvStatusBadges(root = document) {
+  const info = getLiveCasterMapInfo();
+  root.querySelectorAll('[data-mvc-caster-badge]').forEach((el) => {
+    el.textContent = info.label;
+    el.className = `mv-setup-badge ${info.count > 0 ? 'ok' : ''}`;
+  });
+  root.querySelectorAll('[data-mvc-action="broadcast-map"], [data-sm="broadcast-map"]').forEach((btn) => {
+    btn.classList.toggle('btn-danger', mvMapBroadcastLive);
+    btn.classList.toggle('btn-live', !mvMapBroadcastLive);
+    btn.textContent = mvMapBroadcastLive ? 'Stop Live Map' : 'Broadcast Map Live';
+  });
+}
+
+async function refreshMvObsItems(sceneName) {
+  if (!obs.connected) { mvObsItems = []; mvObsItemId = ''; return []; }
+  const target = sceneName || mvObsScene || obsCurrentScene || obsScenes[0] || '';
+  if (!target) { mvObsItems = []; mvObsItemId = ''; return []; }
+  mvObsScene = target;
+  try {
+    mvObsItems = await obs.getSceneItems(target);
+    const keep = mvObsItems.find((it) => String(it.sceneItemId) === String(mvObsItemId));
+    if (!keep) {
+      const guess = mvObsItems.find((it) => /game|map|window|display|capture|phone|emu|bluestack|scrcpy/i.test(it.sourceName || ''))
+        || mvObsItems.find((it) => !/browser|overlay/i.test(it.inputKind || it.sourceName || ''))
+        || mvObsItems[0];
+      mvObsItemId = guess ? String(guess.sceneItemId) : '';
+    }
+  } catch {
+    mvObsItems = [];
+  }
+  return mvObsItems;
+}
+
+function getEnsureMvScene() {
+  const fallback = {
+    title: 'MAP VIEW', subtitle: '', orgName: '', bgUrl: '', dimOpacity: 0.38,
+    characterUrl: '', showPoster: false, casterMode: 'auto', showBanner: true,
+    bannerFit: 'contain', bannerRotateSec: 8, bannerUrls: [],
+    cropTop: 0, cropRight: 0, cropBottom: 0, cropLeft: 0,
+    cropZoom: 1, cropOffsetX: 0, cropOffsetY: 0,
+  };
+  if (!workState) return fallback;
+  if (!workState.scenes || typeof workState.scenes !== 'object') workState.scenes = {};
+  if (!workState.scenes.mapview || typeof workState.scenes.mapview !== 'object') {
+    workState.scenes.mapview = { ...fallback };
+  }
+  return workState.scenes.mapview;
+}
+
+let mvSnipDrawMode = false;
+
+function computeMvSnipTransform(mv) {
+  const ct = Math.min(90, Math.max(0, Number(mv?.cropTop) || 0));
+  const cr = Math.min(90, Math.max(0, Number(mv?.cropRight) || 0));
+  const cb = Math.min(90, Math.max(0, Number(mv?.cropBottom) || 0));
+  const cl = Math.min(90, Math.max(0, Number(mv?.cropLeft) || 0));
+  const zm = Math.min(3, Math.max(1, Number(mv?.cropZoom) || 1));
+  const ox = Math.min(50, Math.max(-50, Number(mv?.cropOffsetX) || 0));
+  const oy = Math.min(50, Math.max(-50, Number(mv?.cropOffsetY) || 0));
+  const target = MV_TARGETS[mvTargetMode] || MV_TARGETS.split;
+  const targetAR = target.w / target.h;
+  const srcAR = 16 / 9;
+  const visW = Math.max(5, 100 - cl - cr);
+  const visH = Math.max(5, 100 - ct - cb);
+  const cx = cl + visW / 2;
+  const cy = ct + visH / 2;
+  const tx = 50 - cx;
+  const ty = 50 - cy;
+  const fitScale = Math.min(100 / visW, (srcAR / targetAR) * (100 / visH));
+  const totalScale = fitScale * zm;
+  return { ct, cr, cb, cl, zm, ox, oy, visW, visH, tx, ty, totalScale, target };
+}
+
+function attachSnipStageGestures(stage, mv, onUpdate, onDone) {
+  if (!stage) return;
+  const rect = stage.querySelector('.mv-crop-rect');
+  if (!rect) return;
+  let drag = null;
+
+  const startFromStage = (e) => {
+    const isHandle = e.target?.dataset?.mvcHandle;
+    const isRectBody = e.target === rect;
+    const drawNew = mvSnipDrawMode || (!isHandle && !isRectBody);
+    const box = stage.getBoundingClientRect();
+    const px = Math.min(100, Math.max(0, ((e.clientX - box.left) / Math.max(1, box.width)) * 100));
+    const py = Math.min(100, Math.max(0, ((e.clientY - box.top) / Math.max(1, box.height)) * 100));
+
+    e.preventDefault();
+    drag = {
+      mode: drawNew ? 'draw' : (isHandle || 'move'),
+      startX: e.clientX,
+      startY: e.clientY,
+      anchorX: px,
+      anchorY: py,
+      boxW: Math.max(1, box.width),
+      boxH: Math.max(1, box.height),
+      boxLeft: box.left,
+      boxTop: box.top,
+      t: Number(mv.cropTop) || 0,
+      r: Number(mv.cropRight) || 0,
+      b: Number(mv.cropBottom) || 0,
+      l: Number(mv.cropLeft) || 0,
+    };
+    try { stage.setPointerCapture(e.pointerId); } catch {}
+  };
+
+  stage.addEventListener('pointerdown', startFromStage);
+  stage.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const clamp = (v, min = 0, max = 90) => Math.round(Math.min(max, Math.max(min, v)));
+
+    if (drag.mode === 'draw') {
+      const curX = Math.min(100, Math.max(0, ((e.clientX - drag.boxLeft) / drag.boxW) * 100));
+      const curY = Math.min(100, Math.max(0, ((e.clientY - drag.boxTop) / drag.boxH) * 100));
+      const x1 = Math.min(drag.anchorX, curX);
+      const x2 = Math.max(drag.anchorX, curX);
+      const y1 = Math.min(drag.anchorY, curY);
+      const y2 = Math.max(drag.anchorY, curY);
+      if (x2 - x1 >= 3 && y2 - y1 >= 3) {
+        mv.cropLeft = clamp(x1, 0, 90);
+        mv.cropRight = clamp(100 - x2, 0, 90 - mv.cropLeft);
+        mv.cropTop = clamp(y1, 0, 90);
+        mv.cropBottom = clamp(100 - y2, 0, 90 - mv.cropTop);
+        onUpdate();
+      }
+      return;
+    }
+
+    const dxPct = ((e.clientX - drag.startX) / drag.boxW) * 100;
+    const dyPct = ((e.clientY - drag.startY) / drag.boxH) * 100;
+    const h = drag.mode;
+
+    if (h.includes('t')) mv.cropTop = clamp(drag.t + dyPct, 0, Math.max(0, 92 - mv.cropBottom));
+    if (h.includes('b')) mv.cropBottom = clamp(drag.b - dyPct, 0, Math.max(0, 92 - mv.cropTop));
+    if (h.includes('l')) mv.cropLeft = clamp(drag.l + dxPct, 0, Math.max(0, 92 - mv.cropRight));
+    if (h.includes('r')) mv.cropRight = clamp(drag.r - dxPct, 0, Math.max(0, 92 - mv.cropLeft));
+    if (h === 'move') {
+      const w = Math.max(8, 100 - drag.l - drag.r);
+      const ht = Math.max(8, 100 - drag.t - drag.b);
+      const nextL = clamp(drag.l + dxPct, 0, Math.max(0, 100 - w));
+      const nextT = clamp(drag.t + dyPct, 0, Math.max(0, 100 - ht));
+      mv.cropLeft = nextL;
+      mv.cropRight = clamp(100 - w - nextL, 0, 90);
+      mv.cropTop = nextT;
+      mv.cropBottom = clamp(100 - ht - nextT, 0, 90);
+    }
+    onUpdate();
+  });
+
+  const endDrag = () => {
+    if (!drag) return;
+    const wasDraw = drag.mode === 'draw';
+    drag = null;
+    if (wasDraw && mvSnipDrawMode) {
+      mvSnipDrawMode = false;
+      stage.classList.remove('is-snip-mode');
+    }
+    onDone();
+  };
+  stage.addEventListener('pointerup', endDrag);
+  stage.addEventListener('pointercancel', endDrag);
+}
+
+function snipHandlesHtml() {
+  return `
+    <span class="mv-crop-rect-tag">100% &times; 100%</span>
+    <div class="mv-crop-handle is-t" data-mvc-handle="t"></div>
+    <div class="mv-crop-handle is-b" data-mvc-handle="b"></div>
+    <div class="mv-crop-handle is-l" data-mvc-handle="l"></div>
+    <div class="mv-crop-handle is-r" data-mvc-handle="r"></div>
+    <div class="mv-crop-handle is-nw" data-mvc-handle="nw"></div>
+    <div class="mv-crop-handle is-ne" data-mvc-handle="ne"></div>
+    <div class="mv-crop-handle is-sw" data-mvc-handle="sw"></div>
+    <div class="mv-crop-handle is-se" data-mvc-handle="se"></div>
+  `;
+}
+
+function syncMvCropWorkbenchDom(wb, mv) {
+  if (!wb || !mv) return;
+  const s = computeMvSnipTransform(mv);
+
+  const stage = wb.querySelector('.mv-crop-stage');
+  if (stage) stage.classList.toggle('is-snip-mode', mvSnipDrawMode);
+  wb.querySelectorAll('[data-mvc-action="snip-draw"]').forEach((btn) => {
+    btn.classList.toggle('btn-live', mvSnipDrawMode);
+    btn.textContent = mvSnipDrawMode ? 'Drag on Screen...' : 'New Snip ✂';
+  });
+
+  const rect = wb.querySelector('.mv-crop-rect');
+  if (rect) {
+    rect.style.top = `${s.ct}%`;
+    rect.style.right = `${s.cr}%`;
+    rect.style.bottom = `${s.cb}%`;
+    rect.style.left = `${s.cl}%`;
+    const tag = rect.querySelector('.mv-crop-rect-tag');
+    if (tag) tag.textContent = `${Math.round(s.visW)}% × ${Math.round(s.visH)}%`;
+  }
+
+  wb.querySelectorAll('[data-mvc-range]').forEach((inp) => {
+    const k = inp.dataset.mvcRange;
+    if (k === 'cropTop') inp.value = String(s.ct);
+    else if (k === 'cropBottom') inp.value = String(s.cb);
+    else if (k === 'cropLeft') inp.value = String(s.cl);
+    else if (k === 'cropRight') inp.value = String(s.cr);
+    else if (k === 'cropZoom') inp.value = String(s.zm);
+    else if (k === 'cropOffsetX') inp.value = String(s.ox);
+    else if (k === 'cropOffsetY') inp.value = String(s.oy);
+  });
+
+  const setTxt = (k, val) => {
+    const n = wb.querySelector(`[data-mvc-val="${k}"]`);
+    if (n) n.textContent = val;
+  };
+  setTxt('cropTop', `${s.ct}%`);
+  setTxt('cropBottom', `${s.cb}%`);
+  setTxt('cropLeft', `${s.cl}%`);
+  setTxt('cropRight', `${s.cr}%`);
+  setTxt('cropZoom', `${s.zm.toFixed(2)}x`);
+  setTxt('cropOffsetX', `${s.ox}%`);
+  setTxt('cropOffsetY', `${s.oy}%`);
+
+  const resMedia = wb.querySelector('.mv-crop-result-media');
+  if (resMedia) {
+    resMedia.style.clipPath = `inset(${s.ct}% ${s.cr}% ${s.cb}% ${s.cl}%)`;
+    resMedia.style.transform = `translate(-50%, -50%) translate(${s.ox}%, ${s.oy}%) scale(${s.totalScale.toFixed(4)}) translate(${s.tx.toFixed(3)}%, ${s.ty.toFixed(3)}%)`;
+  }
+}
+
+function getIframeLiveMapStream() {
+  try {
+    const iframe = document.getElementById('preview-iframe');
+    const win = iframe?.contentWindow;
+    const doc = iframe?.contentDocument;
+    if (win && typeof win.__lfGetMapStream === 'function') {
+      const s = win.__lfGetMapStream();
+      if (s && s.getVideoTracks && s.getVideoTracks().some((t) => t.readyState === 'live')) {
+        return { stream: s, label: 'Live Map Share' };
+      }
+    }
+    if (win && typeof win.__lfGetScreenStream === 'function') {
+      const info = win.__lfGetScreenStream();
+      if (info?.stream && info.stream.getVideoTracks?.().some((t) => t.readyState === 'live')) {
+        return { stream: info.stream, label: info.name || 'Live Screen Share' };
+      }
+    }
+    const vid = doc?.querySelector?.('[data-rtc-slot="map"] video');
+    if (vid?.srcObject && vid.srcObject.getVideoTracks?.().some((t) => t.readyState === 'live')) {
+      return { stream: vid.srcObject, label: 'Live Map Feed' };
+    }
+  } catch {
+    // ignore cross-origin or unready iframe
+  }
+  return null;
+}
+
+function getActiveMapPreviewSource() {
+  if (mvLocalPreviewStream && mvLocalPreviewStream.getVideoTracks?.().some((t) => t.readyState === 'live')) {
+    return { type: 'stream', stream: mvLocalPreviewStream, label: 'Game Window Preview', isLocal: true };
+  }
+  const liveMap = getIframeLiveMapStream();
+  if (liveMap) {
+    return { type: 'stream', stream: liveMap.stream, label: liveMap.label, isLocal: false };
+  }
+  if (mvObsPreviewImg) {
+    return { type: 'image', url: mvObsPreviewImg, label: 'Captured Frame', isLocal: false };
+  }
+  return { type: 'none', label: '', isLocal: false };
+}
+
+function applyPreviewSourceToStage(root, src) {
+  if (!root) return;
+  const sv = root.querySelector('.mv-crop-src-video');
+  const si = root.querySelector('.mv-crop-src-img');
+  const emp = root.querySelector('.mv-crop-empty');
+  const rv = root.querySelector('.mv-crop-res-video');
+  const badge = root.querySelector('[data-mvc-src-badge]');
+
+  if (src.type === 'stream') {
+    if (sv) {
+      sv.style.display = 'block';
+      if (sv.srcObject !== src.stream) {
+        sv.srcObject = src.stream;
+        sv.play().catch(() => {});
+      }
+    }
+    if (si) si.style.display = 'none';
+    if (emp) emp.style.display = 'none';
+    let resVid = rv;
+    const resInner = root.querySelector('.mv-crop-result-inner');
+    if (!resVid && resInner) {
+      resVid = document.createElement('video');
+      resVid.className = 'mv-crop-result-media mv-crop-res-video';
+      resVid.autoplay = true;
+      resVid.muted = true;
+      resVid.playsInline = true;
+      resInner.innerHTML = '';
+      resInner.appendChild(resVid);
+      const st = computeMvSnipTransform(getEnsureMvScene());
+      resVid.style.clipPath = `inset(${st.ct}% ${st.cr}% ${st.cb}% ${st.cl}%)`;
+      resVid.style.transform = `translate(-50%,-50%) translate(${st.ox}%,${st.oy}%) scale(${st.totalScale.toFixed(4)}) translate(${st.tx.toFixed(3)}%,${st.ty.toFixed(3)}%)`;
+    }
+    if (resVid) {
+      resVid.style.display = 'block';
+      if (resVid.srcObject !== src.stream) {
+        resVid.srcObject = src.stream;
+        resVid.play().catch(() => {});
+      }
+    }
+    if (badge) { badge.textContent = `● LIVE: ${src.label}`; badge.className = 'mv-setup-badge ok'; }
+  } else if (src.type === 'image') {
+    if (sv) { sv.style.display = 'none'; if (sv.srcObject) sv.srcObject = null; }
+    if (si) { si.style.display = 'block'; if (si.getAttribute('src') !== src.url) si.src = src.url; }
+    if (emp) emp.style.display = 'none';
+    if (badge) { badge.textContent = `FRAME: ${src.label}`; badge.className = 'mv-setup-badge ok'; }
+  } else {
+    if (sv) { sv.style.display = 'none'; if (sv.srcObject) sv.srcObject = null; }
+    if (si) si.style.display = 'none';
+    if (emp) emp.style.display = 'flex';
+    if (badge) { badge.textContent = 'Waiting for Game Frame'; badge.className = 'mv-setup-badge'; }
+  }
+}
+
+function openMvSnipModal(mv, onClose) {
+  document.querySelector('.mv-snip-modal')?.remove();
+  const src = getActiveMapPreviewSource();
+  const s = computeMvSnipTransform(mv);
+  const hasAny = src.type !== 'none';
+  if (hasAny && !(mv.cropTop || mv.cropBottom || mv.cropLeft || mv.cropRight)) {
+    mvSnipDrawMode = true;
+  }
+
+  const modal = document.createElement('div');
+  modal.className = 'mv-snip-modal';
+  modal.innerHTML = `
+    <div class="mv-snip-modal-bar">
+      <div class="mv-snip-modal-title">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong>Snipping Tool — Select Real In-Game Map</strong>
+          <span class="mv-setup-badge ${hasAny ? 'ok' : ''}" data-mvc-src-badge="1">${hasAny ? (src.type === 'stream' ? `● LIVE: ${escapeHtml(src.label)}` : `FRAME: ${escapeHtml(src.label)}`) : 'Waiting for Game Frame'}</span>
+        </div>
+        <span>Click &amp; drag directly on the visible game map to select the exact portion. Drag corners/edges to fine-tune.</span>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <button class="btn btn-sm ${mvMapBroadcastLive ? 'btn-danger' : 'btn-live'}" type="button" data-sm="broadcast-map">${mvMapBroadcastLive ? 'Stop Live Map' : 'Broadcast Map Live'}</button>
+        <button class="btn btn-sm ${src.isLocal ? 'btn-danger' : ''}" type="button" data-sm="capture">${src.isLocal ? 'Stop Preview' : 'Preview Game Window'}</button>
+        <label class="btn btn-sm" style="cursor:pointer;">
+          Upload Screenshot
+          <input type="file" accept="image/*" data-sm="upload" style="display:none;" />
+        </label>
+        ${obs.connected ? `<button class="btn btn-sm" type="button" data-sm="obs-grab">Grab OBS Frame</button>` : ''}
+        <button class="btn btn-sm ${mvSnipDrawMode ? 'btn-live' : ''}" type="button" data-sm="draw">${mvSnipDrawMode ? 'Drag on Map...' : 'New Snip ✂'}</button>
+        <button class="btn btn-sm" type="button" data-sm="reset">Reset Full</button>
+        ${obs.connected ? `<button class="btn btn-sm btn-primary" type="button" data-sm="obs-apply">Apply to OBS</button>` : ''}
+        <button class="btn btn-sm btn-primary" type="button" data-sm="done">Done &amp; Save</button>
+      </div>
+    </div>
+    <div class="mv-snip-modal-canvas">
+      <div class="mv-crop-stage${mvSnipDrawMode ? ' is-snip-mode' : ''}">
+        <video class="mv-crop-src-video" autoplay muted playsinline style="display:${src.type === 'stream' ? 'block' : 'none'};"></video>
+        <img class="mv-crop-src-img" alt="Map preview" src="${src.type === 'image' ? escapeHtml(src.url) : ''}" style="display:${src.type === 'image' ? 'block' : 'none'};" />
+        <div class="mv-crop-empty" style="display:${src.type === 'none' ? 'flex' : 'none'};pointer-events:auto;">
+          <strong>No Live Game Frame Visible Yet</strong>
+          <span>Click <b>Preview Game Window</b> right above (select your game/emulator/tab), or <b>Upload Screenshot</b> of the open map so you can see it clearly while snipping.</span>
+          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;justify-content:center;">
+            <button class="btn btn-sm btn-primary" type="button" data-sm="capture-inline">Preview Game Window</button>
+            ${obs.connected ? `<button class="btn btn-sm btn-live" type="button" data-sm="obs-grab-inline">Grab OBS Frame</button>` : ''}
+          </div>
+        </div>
+        <div class="mv-crop-mask">
+          <div class="mv-crop-rect" style="top:${s.ct}%;right:${s.cr}%;bottom:${s.cb}%;left:${s.cl}%;">
+            ${snipHandlesHtml()}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  applyPreviewSourceToStage(modal, src);
+
+  // Auto-detect if a live WebRTC map share arrives while modal is open
+  const pollTimer = setInterval(() => {
+    const curSrc = getActiveMapPreviewSource();
+    applyPreviewSourceToStage(modal, curSrc);
+    const capBtn = modal.querySelector('[data-sm="capture"]');
+    if (capBtn) {
+      capBtn.classList.toggle('btn-danger', curSrc.isLocal);
+      capBtn.textContent = curSrc.isLocal ? 'Stop Preview' : 'Preview Game Window';
+    }
+  }, 600);
+
+  const stage = modal.querySelector('.mv-crop-stage');
+  const rect = modal.querySelector('.mv-crop-rect');
+  const paintModal = () => {
+    const cur = computeMvSnipTransform(mv);
+    stage.classList.toggle('is-snip-mode', mvSnipDrawMode);
+    const drawBtn = modal.querySelector('[data-sm="draw"]');
+    if (drawBtn) {
+      drawBtn.classList.toggle('btn-live', mvSnipDrawMode);
+      drawBtn.textContent = mvSnipDrawMode ? 'Drag on Map...' : 'New Snip ✂';
+    }
+    rect.style.top = `${cur.ct}%`;
+    rect.style.right = `${cur.cr}%`;
+    rect.style.bottom = `${cur.cb}%`;
+    rect.style.left = `${cur.cl}%`;
+    const tag = rect.querySelector('.mv-crop-rect-tag');
+    if (tag) tag.textContent = `${Math.round(cur.visW)}% × ${Math.round(cur.visH)}%`;
+  };
+  paintModal();
+
+  attachSnipStageGestures(stage, mv, paintModal, () => {
+    paintModal();
+    commitChange({ reRender: false });
+  });
+
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => {
+    clearInterval(pollTimer);
+    mvSnipDrawMode = false;
+    window.removeEventListener('keydown', onKey);
+    modal.remove();
+    if (typeof onClose === 'function') onClose();
+  };
+  window.addEventListener('keydown', onKey);
+
+  const doCapture = async () => {
+    if (mvLocalPreviewStream && mvLocalPreviewStream.getVideoTracks?.().some((t) => t.readyState === 'live')) {
+      stopMvLocalPreview();
+      applyPreviewSourceToStage(modal, getActiveMapPreviewSource());
+      return;
+    }
+    try {
+      mvLocalPreviewStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: 30 },
+        audio: false,
+      });
+      const tr = mvLocalPreviewStream.getVideoTracks()[0];
+      if (tr) tr.addEventListener('ended', () => {
+        stopMvLocalPreview();
+        applyPreviewSourceToStage(modal, getActiveMapPreviewSource());
+      });
+      applyPreviewSourceToStage(modal, getActiveMapPreviewSource());
+      if (!(mv.cropTop || mv.cropBottom || mv.cropLeft || mv.cropRight)) {
+        mvSnipDrawMode = true;
+        paintModal();
+      }
+      toast('Live game visible! Drag your mouse box directly over the map.', 'ok');
+    } catch (err) {
+      if (err?.name !== 'NotAllowedError') toast('Could not capture window preview', 'err');
+    }
+  };
+  const doObsGrab = async () => {
+    if (!obs.connected) { toast('Connect OBS Studio first', 'warn'); return; }
+    if (!mvObsItems.length) await refreshMvObsItems(mvObsScene || obsCurrentScene);
+    const item = mvObsItems.find((it) => String(it.sceneItemId) === String(mvObsItemId));
+    if (!item) { toast('Select a Game/Map OBS source first', 'warn'); return; }
+    try {
+      stopMvLocalPreview();
+      const dataUrl = await obs.getSourceScreenshot(item.sourceName, { width: 1280, format: 'jpg' });
+      if (!dataUrl) throw new Error('Empty screenshot');
+      mvObsPreviewImg = dataUrl;
+      applyPreviewSourceToStage(modal, getActiveMapPreviewSource());
+      if (!(mv.cropTop || mv.cropBottom || mv.cropLeft || mv.cropRight)) {
+        mvSnipDrawMode = true;
+        paintModal();
+      }
+      toast(`Loaded "${item.sourceName}" — drag box over the map!`, 'ok');
+    } catch (err) {
+      toast(err?.message || 'Could not grab OBS frame', 'err');
+    }
+  };
+
+  const doBroadcastMap = async () => {
+    if (mvMapBroadcastLive) {
+      stopOperatorMapBroadcast({ notifyServer: true });
+      syncMvStatusBadges(document);
+      toast('Live map broadcast stopped', 'info');
+      return;
+    }
+    try {
+      if (!mvLocalPreviewStream || !mvLocalPreviewStream.getVideoTracks?.().some((t) => t.readyState === 'live')) {
+        mvLocalPreviewStream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: 30, max: 60 } },
+          audio: false,
+        });
+        const tr = mvLocalPreviewStream.getVideoTracks()[0];
+        if (tr) tr.addEventListener('ended', () => {
+          stopMvLocalPreview();
+          applyPreviewSourceToStage(modal, getActiveMapPreviewSource());
+          syncMvStatusBadges(document);
+        });
+      }
+      startOperatorMapBroadcast(mvLocalPreviewStream);
+      applyPreviewSourceToStage(modal, getActiveMapPreviewSource());
+      syncMvStatusBadges(document);
+      if (!(mv.cropTop || mv.cropBottom || mv.cropLeft || mv.cropRight)) {
+        mvSnipDrawMode = true;
+        paintModal();
+      }
+      toast('Map is LIVE on overlay! Drag your mouse box to crop it.', 'ok');
+    } catch (err) {
+      if (err?.name !== 'NotAllowedError') toast('Could not broadcast game window', 'err');
+    }
+  };
+
+  modal.querySelector('[data-sm="broadcast-map"]')?.addEventListener('click', doBroadcastMap);
+  modal.querySelector('[data-sm="capture"]')?.addEventListener('click', doCapture);
+  modal.querySelector('[data-sm="capture-inline"]')?.addEventListener('click', doCapture);
+  modal.querySelector('[data-sm="obs-grab"]')?.addEventListener('click', doObsGrab);
+  modal.querySelector('[data-sm="obs-grab-inline"]')?.addEventListener('click', doObsGrab);
+  modal.querySelector('[data-sm="upload"]')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      stopMvLocalPreview();
+      mvObsPreviewImg = String(reader.result || '');
+      applyPreviewSourceToStage(modal, getActiveMapPreviewSource());
+      if (!(mv.cropTop || mv.cropBottom || mv.cropLeft || mv.cropRight)) {
+        mvSnipDrawMode = true;
+        paintModal();
+      }
+      toast('Screenshot loaded — draw your snip box over the map!', 'ok');
+    };
+    reader.readAsDataURL(file);
+  });
+  modal.querySelector('[data-sm="draw"]')?.addEventListener('click', () => {
+    mvSnipDrawMode = !mvSnipDrawMode;
+    paintModal();
+  });
+  modal.querySelector('[data-sm="reset"]')?.addEventListener('click', () => {
+    mv.cropTop = 0; mv.cropRight = 0; mv.cropBottom = 0; mv.cropLeft = 0;
+    mv.cropZoom = 1; mv.cropOffsetX = 0; mv.cropOffsetY = 0;
+    paintModal();
+    commitChange({ reRender: false });
+  });
+  modal.querySelector('[data-sm="obs-apply"]')?.addEventListener('click', async () => {
+    if (!mvObsItems.length) await refreshMvObsItems(mvObsScene || obsCurrentScene);
+    const sceneName = mvObsScene || obsCurrentScene;
+    const item = mvObsItems.find((it) => String(it.sceneItemId) === String(mvObsItemId));
+    if (!sceneName || !item) { toast('Select an OBS scene & Game/Map source first', 'warn'); return; }
+    const t = MV_TARGETS[mvTargetMode] || MV_TARGETS.split;
+    try {
+      const res = await obs.setSceneItemCropAndFit(sceneName, item.sceneItemId, {
+        cropTopPct: mv.cropTop, cropRightPct: mv.cropRight,
+        cropBottomPct: mv.cropBottom, cropLeftPct: mv.cropLeft,
+        zoom: mv.cropZoom, offsetX: mv.cropOffsetX, offsetY: mv.cropOffsetY,
+        targetX: t.x, targetY: t.y, targetW: t.w, targetH: t.h,
+      });
+      toast(`Snip applied to OBS "${item.sourceName}" (${res.cropTop}/${res.cropRight}/${res.cropBottom}/${res.cropLeft}px)`, 'ok');
+    } catch (err) {
+      toast(err?.message || 'OBS crop update failed', 'err');
+    }
+  });
+  modal.querySelector('[data-sm="done"]')?.addEventListener('click', () => {
+    commitChange({ reRender: false });
+    toast('Snip saved & pushed to live Map View!', 'ok');
+    close();
+  });
+}
+
+function renderMapCropWorkbenchHtml(mv, { compact = false } = {}) {
+  const s = computeMvSnipTransform(mv);
+  const { ct, cr, cb, cl, zm, ox, oy, visW, visH, tx, ty, totalScale, target } = s;
+  const src = getActiveMapPreviewSource();
+  const hasStream = src.type === 'stream';
+  const hasImg = src.type === 'image';
+  const casterInfo = getLiveCasterMapInfo();
+  const observerMapUrl = `${window.location.origin}/overlay?mode=mapshare`;
+
+  const obsSceneOpts = obsScenes.map((sc) =>
+    `<option value="${escapeHtml(sc)}" ${(mvObsScene || obsCurrentScene) === sc ? 'selected' : ''}>${escapeHtml(sc)}</option>`
+  ).join('');
+  const obsItemOpts = mvObsItems.map((it) =>
+    `<option value="${escapeHtml(String(it.sceneItemId))}" ${String(mvObsItemId) === String(it.sceneItemId) ? 'selected' : ''}>${escapeHtml(it.sourceName)}${it.sceneItemEnabled ? '' : ' (hidden)'}</option>`
+  ).join('');
+
+  return `
+    <div class="mv-crop-workbench-root" data-mvc-root="1">
+      <div class="mv-setup-grid">
+        <div class="mv-setup-card">
+          <div class="mv-setup-title">
+            <span>1. Production Live Map (Operator Controls It)</span>
+            <span class="mv-setup-badge ${mvMapBroadcastLive ? 'ok' : ''}">${mvMapBroadcastLive ? '● LIVE' : 'Producer Only'}</span>
+          </div>
+          <div class="mv-setup-desc">
+            Casters stay <strong>Cam &amp; Mic only</strong> — no Share Map option on their link. Right here, capture your game window, click <strong>Broadcast Map Live</strong>, and snip the exact map with your mouse!
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;align-items:center;">
+            <button class="btn btn-sm ${mvMapBroadcastLive ? 'btn-danger' : 'btn-live'}" type="button" data-mvc-action="broadcast-map">${mvMapBroadcastLive ? 'Stop Live Map' : 'Broadcast Map Live'}</button>
+            <button class="btn btn-sm" type="button" data-mvc-action="preview-map-scene">${workState?.overlay?.activeScene === 'mapview' ? 'Exit Map View (M)' : 'Show Map View (M)'}</button>
+            <a class="btn btn-sm" href="${escapeHtml(observerMapUrl)}" target="_blank" rel="noopener" title="Optional: open only on a separate production observer PC">2nd-PC Observer Link</a>
+          </div>
+        </div>
+        <div class="mv-setup-card is-obs">
+          <div class="mv-setup-title">
+            <span>2. OBS Studio Connection (Game Capture)</span>
+            <span class="mv-setup-badge ${obs.connected ? 'ok' : ''}">${obs.connected ? 'Connected' : 'Offline'}</span>
+          </div>
+          <div class="mv-setup-desc">
+            In OBS keep Browser Source (<strong>/overlay?obs=1</strong>, 1920&times;1080) <strong>on top</strong> and Game Capture <strong>underneath</strong>. Grab a frame, snip with mouse, &amp; click <strong>Apply to OBS</strong>!
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+            ${obs.connected
+              ? `<button class="btn btn-sm btn-live" type="button" data-mvc-action="obs-grab">Grab OBS Frame</button>
+                 <button class="btn btn-sm btn-primary" type="button" data-mvc-action="obs-apply">Apply Crop &amp; Fit to OBS</button>`
+              : `<button class="btn btn-sm btn-primary" type="button" data-mvc-action="goto-obs">${compact ? 'Use Connect OBS Above ↑' : 'Connect OBS Studio'}</button>`}
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <div class="mv-crop-presets">
+          <button class="btn btn-sm ${mvSnipDrawMode ? 'btn-live' : 'btn-primary'}" type="button" data-mvc-action="snip-draw">${mvSnipDrawMode ? 'Drag on Map...' : 'New Snip ✂'}</button>
+          <button class="btn btn-sm" type="button" data-mvc-action="snip-expand">Expand Fullscreen</button>
+          <button class="btn btn-sm" type="button" data-mvc-preset="full">Full 16:9</button>
+          <button class="btn btn-sm" type="button" data-mvc-preset="ff">FF Open Map</button>
+          <button class="btn btn-sm" type="button" data-mvc-preset="tight">Tight Map</button>
+          <button class="btn btn-sm" type="button" data-mvc-action="reset">Reset</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <span class="mv-setup-badge ${casterInfo.count > 0 ? 'ok' : ''}" data-mvc-caster-badge="1">${escapeHtml(casterInfo.label)}</span>
+          <span class="mv-setup-badge ${src.type !== 'none' ? 'ok' : ''}" data-mvc-src-badge="1">${src.type !== 'none' ? (hasStream ? `● LIVE: ${escapeHtml(src.label)}` : `FRAME: ${escapeHtml(src.label)}`) : 'Waiting for Game Frame'}</span>
+          <button class="btn btn-sm ${src.isLocal ? 'btn-danger' : ''}" type="button" data-mvc-action="local-capture">${src.isLocal ? 'Stop Preview' : 'Preview Game Window'}</button>
+          <label class="btn btn-sm" style="cursor:pointer;">
+            Upload Screenshot
+            <input type="file" accept="image/*" data-mvc-action="upload-frame" style="display:none;" />
+          </label>
+          ${obs.connected ? `<button class="btn btn-sm" type="button" data-mvc-action="obs-grab">Grab OBS Frame</button>` : ''}
+        </div>
+      </div>
+
+      <div class="mv-crop-workbench">
+        <div class="mv-crop-stage-wrap">
+          <div class="mv-crop-label">
+            <span>Snipping Tool — Click &amp; Drag Anywhere to Select Map</span>
+            <span>Crosshair Active</span>
+          </div>
+          <div class="mv-crop-stage${mvSnipDrawMode ? ' is-snip-mode' : ''}">
+            <video class="mv-crop-src-video" autoplay muted playsinline style="display:${hasStream ? 'block' : 'none'};"></video>
+            <img class="mv-crop-src-img" alt="OBS map source preview" src="${hasImg ? escapeHtml(src.url) : ''}" style="display:${hasImg ? 'block' : 'none'};" />
+            <div class="mv-crop-empty" style="display:${src.type === 'none' ? 'flex' : 'none'};">
+              <strong>No Game Frame Loaded Yet (Production Control)</strong>
+              <span>Click <b>Broadcast Map Live</b> or <b>Preview Game Window</b> above (select your game/emulator), or <b>Grab OBS Frame</b> / <b>Upload Screenshot</b> to snip the map directly.</span>
+            </div>
+            <div class="mv-crop-mask">
+              <div class="mv-crop-rect" style="top:${ct}%;right:${cr}%;bottom:${cb}%;left:${cl}%;">
+                <span class="mv-crop-rect-tag">${Math.round(visW)}% &times; ${Math.round(visH)}%</span>
+                <div class="mv-crop-handle is-t" data-mvc-handle="t"></div>
+                <div class="mv-crop-handle is-b" data-mvc-handle="b"></div>
+                <div class="mv-crop-handle is-l" data-mvc-handle="l"></div>
+                <div class="mv-crop-handle is-r" data-mvc-handle="r"></div>
+                <div class="mv-crop-handle is-nw" data-mvc-handle="nw"></div>
+                <div class="mv-crop-handle is-ne" data-mvc-handle="ne"></div>
+                <div class="mv-crop-handle is-sw" data-mvc-handle="sw"></div>
+                <div class="mv-crop-handle is-se" data-mvc-handle="se"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mv-crop-result-wrap">
+          <div class="mv-crop-label">
+            <span>Selected Snip Output (Auto-Fit)</span>
+            <span>${target.w}&times;${target.h}</span>
+          </div>
+          <div class="mv-crop-result-box" style="aspect-ratio:${target.w}/${target.h};">
+            <div class="mv-crop-result-inner">
+              ${hasStream
+                ? `<video class="mv-crop-result-media mv-crop-res-video" autoplay muted playsinline style="clip-path:inset(${ct}% ${cr}% ${cb}% ${cl}%);transform:translate(-50%,-50%) translate(${ox}%,${oy}%) scale(${totalScale.toFixed(4)}) translate(${tx.toFixed(3)}%,${ty.toFixed(3)}%);"></video>`
+                : hasImg
+                  ? `<img class="mv-crop-result-media" alt="Cropped preview" src="${escapeHtml(src.url)}" style="clip-path:inset(${ct}% ${cr}% ${cb}% ${cl}%);transform:translate(-50%,-50%) translate(${ox}%,${oy}%) scale(${totalScale.toFixed(4)}) translate(${tx.toFixed(3)}%,${ty.toFixed(3)}%);" />`
+                  : `<div class="mv-crop-empty"><strong>Map Window Cutout</strong><span>X:${target.x} Y:${target.y}<br/>W:${target.w} H:${target.h}</span></div>`}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-4" style="gap:10px;">
+        <div class="field">
+          <label>Top Crop: <span data-mvc-val="cropTop">${ct}%</span></label>
+          <input type="range" data-mvc-range="cropTop" min="0" max="90" value="${ct}" />
+        </div>
+        <div class="field">
+          <label>Bottom Crop: <span data-mvc-val="cropBottom">${cb}%</span></label>
+          <input type="range" data-mvc-range="cropBottom" min="0" max="90" value="${cb}" />
+        </div>
+        <div class="field">
+          <label>Left Crop: <span data-mvc-val="cropLeft">${cl}%</span></label>
+          <input type="range" data-mvc-range="cropLeft" min="0" max="90" value="${cl}" />
+        </div>
+        <div class="field">
+          <label>Right Crop: <span data-mvc-val="cropRight">${cr}%</span></label>
+          <input type="range" data-mvc-range="cropRight" min="0" max="90" value="${cr}" />
+        </div>
+      </div>
+      <div class="grid-3" style="gap:10px;margin-top:8px;">
+        <div class="field">
+          <label>Extra Zoom: <span data-mvc-val="cropZoom">${zm.toFixed(2)}x</span></label>
+          <input type="range" data-mvc-range="cropZoom" min="1" max="3" step="0.05" value="${zm}" />
+        </div>
+        <div class="field">
+          <label>Pan X: <span data-mvc-val="cropOffsetX">${ox}%</span></label>
+          <input type="range" data-mvc-range="cropOffsetX" min="-50" max="50" value="${ox}" />
+        </div>
+        <div class="field">
+          <label>Pan Y: <span data-mvc-val="cropOffsetY">${oy}%</span></label>
+          <input type="range" data-mvc-range="cropOffsetY" min="-50" max="50" value="${oy}" />
+        </div>
+      </div>
+
+      <div class="mv-crop-obs-bar">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div style="font-size:11.5px;font-weight:700;color:var(--ui-text);">OBS Studio Native Crop &amp; Auto-Fit</div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span style="font-size:10.5px;color:var(--ui-text-dim);">Fit into:</span>
+            <button class="btn btn-sm ${mvTargetMode === 'split' ? 'btn-primary' : ''}" type="button" data-mvc-target="split">Split (840&times;800)</button>
+            <button class="btn btn-sm ${mvTargetMode === 'wide' ? 'btn-primary' : ''}" type="button" data-mvc-target="wide">Wide (1600&times;900)</button>
+          </div>
+        </div>
+        ${obs.connected ? `
+          <div class="grid-3" style="gap:8px;align-items:end;">
+            <div class="field">
+              <label>OBS Scene</label>
+              <select class="select" data-mvc-obs-scene="1">${obsSceneOpts || '<option value="">No scenes</option>'}</select>
+            </div>
+            <div class="field">
+              <label>Game / Map Source</label>
+              <select class="select" data-mvc-obs-item="1">${obsItemOpts || '<option value="">Click Refresh</option>'}</select>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-sm" type="button" data-mvc-action="obs-refresh">Refresh</button>
+              <button class="btn btn-sm btn-live" type="button" data-mvc-action="obs-grab">Grab Frame</button>
+              <button class="btn btn-sm btn-primary" type="button" data-mvc-action="obs-apply">Apply to OBS</button>
+            </div>
+          </div>
+        ` : `
+          <div style="font-size:11.5px;color:var(--ui-text-secondary);line-height:1.45;">
+            OBS Studio not connected yet. In OBS: <strong>Tools &rarr; WebSocket Server Settings &rarr; Enable WebSocket (port 4455)</strong>, then connect in the <strong>OBS &amp; Links</strong> tab. Browser Screen Share crops live automatically with the snip box above even without OBS.
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
+function wireMapCropWorkbench(container, onRerender) {
+  const wb = container?.querySelector?.('[data-mvc-root]');
+  if (!wb) return;
+  const mv = getEnsureMvScene();
+
+  applyPreviewSourceToStage(wb, getActiveMapPreviewSource());
+
+  // Range sliders
+  wb.querySelectorAll('[data-mvc-range]').forEach((inp) => {
+    inp.addEventListener('input', (e) => {
+      const key = inp.dataset.mvcRange;
+      const v = Number(e.target.value);
+      if (key === 'cropTop') mv.cropTop = Math.min(Math.max(0, 92 - (Number(mv.cropBottom) || 0)), v);
+      else if (key === 'cropBottom') mv.cropBottom = Math.min(Math.max(0, 92 - (Number(mv.cropTop) || 0)), v);
+      else if (key === 'cropLeft') mv.cropLeft = Math.min(Math.max(0, 92 - (Number(mv.cropRight) || 0)), v);
+      else if (key === 'cropRight') mv.cropRight = Math.min(Math.max(0, 92 - (Number(mv.cropLeft) || 0)), v);
+      else mv[key] = v;
+      syncMvCropWorkbenchDom(wb, mv);
+      commitChange({ reRender: false });
+    });
+  });
+
+  // True Snipping Tool draw-anywhere + 8 resize handles + move box
+  const stage = wb.querySelector('.mv-crop-stage');
+  attachSnipStageGestures(
+    stage,
+    mv,
+    () => syncMvCropWorkbenchDom(wb, mv),
+    () => {
+      syncMvCropWorkbenchDom(wb, mv);
+      commitChange({ reRender: false });
+    }
+  );
+
+  // New Snip draw mode button
+  wb.querySelectorAll('[data-mvc-action="snip-draw"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      mvSnipDrawMode = !mvSnipDrawMode;
+      syncMvCropWorkbenchDom(wb, mv);
+      if (mvSnipDrawMode) toast('Drag anywhere on the preview to draw a new snip box!', 'info');
+    });
+  });
+
+  // Fullscreen Snipping Tool modal
+  wb.querySelectorAll('[data-mvc-action="snip-expand"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openMvSnipModal(mv, () => {
+        syncMvCropWorkbenchDom(wb, mv);
+        if (typeof onRerender === 'function') onRerender();
+      });
+    });
+  });
+
+  // Upload Screenshot fallback
+  wb.querySelector('[data-mvc-action="upload-frame"]')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      stopMvLocalPreview();
+      mvObsPreviewImg = String(reader.result || '');
+      if (!(mv.cropTop || mv.cropBottom || mv.cropLeft || mv.cropRight)) mvSnipDrawMode = true;
+      toast('Screenshot loaded — draw your snip box over the map!', 'ok');
+      if (typeof onRerender === 'function') onRerender();
+    };
+    reader.readAsDataURL(file);
+  });
+
+  // Presets
+  wb.querySelectorAll('[data-mvc-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = btn.dataset.mvcPreset;
+      mvSnipDrawMode = false;
+      if (p === 'full') { mv.cropTop = 0; mv.cropBottom = 0; mv.cropLeft = 0; mv.cropRight = 0; mv.cropZoom = 1; mv.cropOffsetX = 0; mv.cropOffsetY = 0; }
+      else if (p === 'ff') { mv.cropTop = 6; mv.cropBottom = 6; mv.cropLeft = 24; mv.cropRight = 24; mv.cropZoom = 1; mv.cropOffsetX = 0; mv.cropOffsetY = 0; }
+      else if (p === 'tight') { mv.cropTop = 10; mv.cropBottom = 10; mv.cropLeft = 28; mv.cropRight = 28; mv.cropZoom = 1; mv.cropOffsetX = 0; mv.cropOffsetY = 0; }
+      syncMvCropWorkbenchDom(wb, mv);
+      commitChange({ reRender: false });
+      toast(`Applied "${btn.textContent.trim()}" snip`, 'ok');
+    });
+  });
+
+  // Target window switcher
+  wb.querySelectorAll('[data-mvc-target]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      mvTargetMode = btn.dataset.mvcTarget === 'wide' ? 'wide' : 'split';
+      if (typeof onRerender === 'function') onRerender();
+    });
+  });
+
+  // Actions
+  wb.querySelectorAll('[data-mvc-action="reset"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      mvSnipDrawMode = false;
+      mv.cropTop = 0; mv.cropRight = 0; mv.cropBottom = 0; mv.cropLeft = 0;
+      mv.cropZoom = 1; mv.cropOffsetX = 0; mv.cropOffsetY = 0;
+      syncMvCropWorkbenchDom(wb, mv);
+      commitChange({ reRender: false });
+      toast('Map snip reset to full 16:9', 'ok');
+    });
+  });
+  wb.querySelectorAll('[data-mvc-action="preview-map-scene"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (workState.overlay.activeScene === 'mapview') {
+        applyPreset('hud');
+        toast('Map View OFF — Live HUD (M)', 'info');
+      } else {
+        applyPreset('scene:mapview');
+        toast('Map View ON (M)', 'ok');
+      }
+      if (typeof onRerender === 'function') onRerender();
+    });
+  });
+  wb.querySelectorAll('[data-mvc-action="goto-obs"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (activeTab === 'obs') {
+        document.getElementById('obs-url')?.focus();
+      } else {
+        const obsTab = document.querySelector('[data-tab="obs"]');
+        if (obsTab) obsTab.click();
+      }
+    });
+  });
+  wb.querySelectorAll('[data-mvc-action="broadcast-map"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (mvMapBroadcastLive) {
+        stopOperatorMapBroadcast({ notifyServer: true });
+        syncMvStatusBadges(document);
+        toast('Live map broadcast stopped', 'info');
+        if (typeof onRerender === 'function') onRerender();
+        return;
+      }
+      try {
+        if (!mvLocalPreviewStream || !mvLocalPreviewStream.getVideoTracks?.().some((t) => t.readyState === 'live')) {
+          mvLocalPreviewStream = await navigator.mediaDevices.getDisplayMedia({
+            video: { frameRate: { ideal: 30, max: 60 } },
+            audio: false,
+          });
+          const track = mvLocalPreviewStream.getVideoTracks()[0];
+          if (track) track.addEventListener('ended', () => {
+            stopMvLocalPreview();
+            syncMvStatusBadges(document);
+            renderActivePanel();
+          });
+        }
+        startOperatorMapBroadcast(mvLocalPreviewStream);
+        if (!(mv.cropTop || mv.cropBottom || mv.cropLeft || mv.cropRight)) mvSnipDrawMode = true;
+        toast('Live Map broadcasting from Operator! Drag your snip box over the map.', 'ok');
+        if (typeof onRerender === 'function') onRerender();
+      } catch (err) {
+        if (err?.name !== 'NotAllowedError') toast('Could not broadcast game window', 'err');
+      }
+    });
+  });
+
+  wb.querySelectorAll('[data-mvc-action="local-capture"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (mvLocalPreviewStream) {
+        stopMvLocalPreview();
+        if (typeof onRerender === 'function') onRerender();
+        return;
+      }
+      try {
+        mvLocalPreviewStream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: 30 },
+          audio: false,
+        });
+        const track = mvLocalPreviewStream.getVideoTracks()[0];
+        if (track) track.addEventListener('ended', () => { stopMvLocalPreview(); renderActivePanel(); });
+        if (!(mv.cropTop || mv.cropBottom || mv.cropLeft || mv.cropRight)) mvSnipDrawMode = true;
+        toast('Game window ready — draw a snip box with your mouse!', 'ok');
+        if (typeof onRerender === 'function') onRerender();
+      } catch (err) {
+        if (err?.name !== 'NotAllowedError') toast('Could not capture window preview', 'err');
+      }
+    });
+  });
+
+  // OBS Scene & Item selectors
+  wb.querySelector('[data-mvc-obs-scene]')?.addEventListener('change', async (e) => {
+    mvObsScene = e.target.value;
+    await refreshMvObsItems(mvObsScene);
+    if (typeof onRerender === 'function') onRerender();
+  });
+  wb.querySelector('[data-mvc-obs-item]')?.addEventListener('change', (e) => {
+    mvObsItemId = e.target.value;
+  });
+  wb.querySelectorAll('[data-mvc-action="obs-refresh"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await obs.refreshScenes().catch(() => {});
+      await refreshMvObsItems(mvObsScene || obsCurrentScene);
+      if (typeof onRerender === 'function') onRerender();
+      toast('OBS sources refreshed', 'ok');
+    });
+  });
+  wb.querySelectorAll('[data-mvc-action="obs-grab"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!obs.connected) { toast('Connect OBS Studio first', 'warn'); return; }
+      if (!mvObsItems.length) await refreshMvObsItems(mvObsScene || obsCurrentScene);
+      const item = mvObsItems.find((it) => String(it.sceneItemId) === String(mvObsItemId));
+      if (!item) { toast('Select a Game/Map OBS source first', 'warn'); return; }
+      try {
+        stopMvLocalPreview();
+        const dataUrl = await obs.getSourceScreenshot(item.sourceName, { width: 1280, format: 'jpg' });
+        if (!dataUrl) throw new Error('Empty screenshot');
+        mvObsPreviewImg = dataUrl;
+        if (!(mv.cropTop || mv.cropBottom || mv.cropLeft || mv.cropRight)) mvSnipDrawMode = true;
+        toast(`Grabbed frame from "${item.sourceName}" — draw your snip box!`, 'ok');
+        if (typeof onRerender === 'function') onRerender();
+      } catch (err) {
+        toast(err?.message || 'Could not grab OBS frame', 'err');
+      }
+    });
+  });
+  wb.querySelectorAll('[data-mvc-action="obs-apply"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!obs.connected) { toast('Connect OBS Studio first', 'warn'); return; }
+      if (!mvObsItems.length) await refreshMvObsItems(mvObsScene || obsCurrentScene);
+      const sceneName = mvObsScene || obsCurrentScene;
+      const item = mvObsItems.find((it) => String(it.sceneItemId) === String(mvObsItemId));
+      if (!sceneName || !item) { toast('Select an OBS scene & Game/Map source first', 'warn'); return; }
+      const t = MV_TARGETS[mvTargetMode] || MV_TARGETS.split;
+      try {
+        const res = await obs.setSceneItemCropAndFit(sceneName, item.sceneItemId, {
+          cropTopPct: mv.cropTop,
+          cropRightPct: mv.cropRight,
+          cropBottomPct: mv.cropBottom,
+          cropLeftPct: mv.cropLeft,
+          zoom: mv.cropZoom,
+          offsetX: mv.cropOffsetX,
+          offsetY: mv.cropOffsetY,
+          targetX: t.x,
+          targetY: t.y,
+          targetW: t.w,
+          targetH: t.h,
+        });
+        toast(`Fitted "${item.sourceName}" to ${t.w}×${t.h} (crop ${res.cropTop}/${res.cropRight}/${res.cropBottom}/${res.cropLeft}px)`, 'ok');
+      } catch (err) {
+        toast(err?.message || 'OBS crop update failed', 'err');
+      }
+    });
+  });
+}
 
 const sync = new StudioSyncClient({ role: 'operator', mode: 'console' });
 const obs = new OBSClient();
@@ -251,13 +1328,30 @@ function nextOpenPlacement() {
   return 0;
 }
 
-// Compute live running timer value
+// Compute live running elapsed Match Timer (counts UP)
 function currentZoneSecs(match) {
-  let s = Number(match?.zoneTimerSec) || 0;
+  let s = Number(match?.matchTimeSec) || 0;
   if (match?.zoneRunning && match?.timerUpdatedAt) {
-    s = Math.max(0, s - (Date.now() - Number(match.timerUpdatedAt)) / 1000);
+    s = Math.max(0, s + (Date.now() - Number(match.timerUpdatedAt)) / 1000);
   }
-  return Math.round(s);
+  return Math.floor(s);
+}
+
+function stopMatchTimer(match) {
+  if (!match) return;
+  if (match.zoneRunning) {
+    match.matchTimeSec = currentZoneSecs(match);
+    match.zoneRunning = false;
+  }
+  match.timerUpdatedAt = Date.now();
+}
+
+function resetMatchTimer(match) {
+  if (!match) return;
+  match.matchTimeSec = 0;
+  match.zoneTimerSec = 0;
+  match.zoneRunning = false;
+  match.timerUpdatedAt = Date.now();
 }
 
 function currentBrbSecs(brb) {
@@ -553,9 +1647,11 @@ function renderLivePanel() {
           </button>
           <button class="btn btn-sm" id="lm-spec-next" type="button" style="height:24px;padding:0 7px;font-size:11px;" title="Switch Spectated Team Card to the next alive team">Next &rarr;</button>
         </div>
-        <div class="zone-clock-box">
+        <div class="zone-clock-box" title="Match Timer — counts UP, stops on Booyah, resets on Next Match">
+          <span style="font-size:10px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--ui-text-dim);">Match</span>
           <span id="op-zone-clock" class="zone-clock-val">${formatClock(currentZoneSecs(m))}</span>
-          <button class="btn btn-sm ${m.zoneRunning ? 'btn-danger' : 'btn-live'}" id="lm-timer-toggle" type="button" title="Start or pause timer (Space)">${m.zoneRunning ? 'Pause' : 'Start'}</button>
+          <button class="btn btn-sm ${m.zoneRunning ? 'btn-danger' : 'btn-live'}" id="lm-timer-toggle" type="button" title="Start or pause Match Timer (Space)">${m.zoneRunning ? 'Pause' : 'Start'}</button>
+          <button class="btn btn-sm" id="lm-timer-reset" type="button" title="Reset Match Timer to 00:00" style="padding:0 7px;min-width:28px;">↺</button>
         </div>
       </div>
     </div>
@@ -598,6 +1694,12 @@ function renderLivePanel() {
   });
   el.querySelector('#lm-timer-toggle').addEventListener('click', () => {
     toggleZoneTimer();
+  });
+  el.querySelector('#lm-timer-reset')?.addEventListener('click', () => {
+    resetMatchTimer(workState.match);
+    commitChange({ reRender: false });
+    syncZoneStripDom();
+    toast('Match timer reset to 00:00', 'ok');
   });
   el.querySelector('#lm-auto-alerts').addEventListener('change', (e) => {
     autoAlerts = e.target.checked;
@@ -766,6 +1868,7 @@ function renderLivePanel() {
       workState.overlay.booyah.replaySeq = (Number(workState.overlay.booyah.replaySeq) || 0) + 1;
       workState.overlay.layers.booyah = true;
       workState.match.phase = 'FINISHED';
+      stopMatchTimer(workState.match);
       commitChange();
       sync.sendAlert({
         kind: 'booyah',
@@ -891,9 +1994,7 @@ function setZonePhase(zoneId) {
   workState.match.zoneIndex = z.id;
   workState.match.zoneLabel = z.label;
   workState.match.zoneStatus = z.status;
-  workState.match.zoneTimerSec = z.duration;
-  workState.match.timerUpdatedAt = Date.now();
-  // Never re-render teams/players when switching Zone phase
+  // Keep Match Timer running untouched when changing zone phases
   commitChange({ reRender: false });
   syncZoneStripDom();
 }
@@ -902,13 +2003,14 @@ function toggleZoneTimer() {
   if (!workState) return;
   const m = workState.match;
   if (m.zoneRunning) {
-    m.zoneTimerSec = currentZoneSecs(m);
+    m.matchTimeSec = currentZoneSecs(m);
     m.zoneRunning = false;
   } else {
     m.zoneRunning = true;
     m.timerUpdatedAt = Date.now();
+    if (m.phase !== 'LIVE') m.phase = 'LIVE';
   }
-  // Never re-render teams/players when starting/pausing Zone timer
+  // Never re-render teams/players when starting/pausing Match Timer
   commitChange({ recordUndo: false, reRender: false });
   syncZoneStripDom();
 }
@@ -2377,11 +3479,17 @@ function renderGraphicsPanel() {
   });
   el.querySelector('#by-toggle').addEventListener('click', () => {
     ov.layers.booyah = !ov.layers.booyah;
+    if (ov.layers.booyah) {
+      workState.match.phase = 'FINISHED';
+      stopMatchTimer(workState.match);
+    }
     commitChange();
   });
   el.querySelector('#by-replay').addEventListener('click', () => {
     by.replaySeq = (Number(by.replaySeq) || 0) + 1;
     ov.layers.booyah = true;
+    workState.match.phase = 'FINISHED';
+    stopMatchTimer(workState.match);
     commitChange();
     toast('Replaying Booyah reveal', 'ok');
   });
@@ -3156,14 +4264,15 @@ function renderObsPanel() {
   ];
 
   const controlsUrl = `${origin}/operator`;
-  const allInOneUrl = `${origin}/overlay`;
+  const obsOverlayUrl = `${origin}/overlay?obs=1`;
+  const casterJoinUrl = `${origin}/overlay?join=1`;
 
   el.innerHTML = `
     <div class="card">
-      <div class="card-title">Your 2 Broadcast URLs <span class="meta">Controls separate · Everything else in one URL</span></div>
+      <div class="card-title">Your 3 Production URLs <span class="meta">Casters = Cam &amp; Mic Only · Production Controls Map &amp; Game</span></div>
       <div class="url-row is-primary">
         <div class="url-info">
-          <div class="url-name">1. Overlay Controls Only (Private)</div>
+          <div class="url-name">1. Operator Controls (Private — You Control Map, Game &amp; Scenes)</div>
           <span class="url-code">${escapeHtml(controlsUrl)}</span>
         </div>
         <div class="url-btns">
@@ -3172,16 +4281,26 @@ function renderObsPanel() {
       </div>
       <div class="url-row is-highlight">
         <div class="url-info">
-          <div class="url-name">2. All-in-One Broadcast + Casters Join (OBS &amp; Casters)</div>
-          <span class="url-code">${escapeHtml(allInOneUrl)}</span>
+          <div class="url-name">2. OBS Browser Source (1920&times;1080 — Link in OBS Studio)</div>
+          <span class="url-code">${escapeHtml(obsOverlayUrl)}</span>
         </div>
         <div class="url-btns">
-          <button class="btn btn-sm" data-copy-url="${escapeHtml(allInOneUrl)}" type="button">Copy URL</button>
-          <a class="btn btn-sm btn-primary" href="${escapeHtml(allInOneUrl)}" target="_blank" rel="noopener">Open</a>
+          <button class="btn btn-sm" data-copy-url="${escapeHtml(obsOverlayUrl)}" type="button">Copy URL</button>
+          <a class="btn btn-sm btn-primary" href="${escapeHtml(obsOverlayUrl)}" target="_blank" rel="noopener">Open</a>
+        </div>
+      </div>
+      <div class="url-row">
+        <div class="url-info">
+          <div class="url-name">3. Caster Join Link (Cam &amp; Mic Only — Send to Casters)</div>
+          <span class="url-code">${escapeHtml(casterJoinUrl)}</span>
+        </div>
+        <div class="url-btns">
+          <button class="btn btn-sm" data-copy-url="${escapeHtml(casterJoinUrl)}" type="button">Copy URL</button>
+          <a class="btn btn-sm" href="${escapeHtml(casterJoinUrl)}" target="_blank" rel="noopener">Open</a>
         </div>
       </div>
       <div style="margin-top:10px;font-size:12.5px;color:var(--ui-text-secondary);line-height:1.45;">
-        Put <code>${escapeHtml(allInOneUrl)}</code> in OBS as <strong>one 1920&times;1080 Browser Source</strong>, and send the exact same URL to your casters and map observer. In a normal browser they click <strong>Join as Caster / Share Map</strong> to stream live straight into the cutout frames (OBS automatically hides the join button).
+        Send <strong>Caster Join Link</strong> to casters — they only see <strong>Join as Caster</strong> (Camera &amp; Mic, <strong>no Share Map option</strong>). Put <strong>OBS Browser Source</strong> in OBS Studio (1920&times;1080). All map display, cropping, and scenes stay 100% in your control — and when Map View turns ON (<strong>M</strong>), live caster(s) appear automatically on the left side (solo or dual stacked).
       </div>
     </div>
 
@@ -3207,6 +4326,11 @@ function renderObsPanel() {
           ${obsScenes.map((sc) => `<button class="btn btn-sm ${sc === obsCurrentScene ? 'btn-primary' : ''}" data-obs-scene="${escapeHtml(sc)}" type="button">${escapeHtml(sc)}</button>`).join('')}
         </div>
       ` : `<div style="font-size:12.5px;color:var(--ui-text-secondary);">In OBS Studio: go to <strong>Tools → WebSocket Server Settings</strong>, enable it (port <code>4455</code>), then click <strong>Connect OBS</strong>. Even without this, all Browser Source overlays sync live via LiveFrame.OBS Studio.</div>`}
+    </div>
+
+    <div class="card">
+      <div class="card-title">Real In-Game Map Placement &amp; Crop (Shortcut: M) <span class="meta">Fit game map into Map View overlay</span></div>
+      ${renderMapCropWorkbenchHtml(getEnsureMvScene(), { compact: true })}
     </div>
 
     <div class="card">
@@ -3259,6 +4383,7 @@ function renderObsPanel() {
     }
     try {
       await obs.connect(el.querySelector('#obs-url').value.trim(), el.querySelector('#obs-pass').value);
+      await refreshMvObsItems(obsCurrentScene || obsScenes[0] || '');
       toast('Connected to OBS Studio!', 'ok');
     } catch (err) {
       toast(err.message || 'Could not reach OBS WebSocket', 'err');
@@ -3278,6 +4403,7 @@ function renderObsPanel() {
     });
   }
 
+  wireMapCropWorkbench(el, renderObsPanel);
   renderRtcPeersCard();
 
   el.querySelectorAll('[data-copy-url]').forEach((btn) => {
@@ -4748,6 +5874,11 @@ function renderBannersPanel() {
             <input type="range" id="mv-dim" min="0" max="85" value="${Math.round((Number(mv.dimOpacity) || 0) * 100)}" />
           </div>
         </div>
+
+        <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--ui-border);">
+          <div style="font-size:12px;font-weight:700;color:var(--ui-text);margin-bottom:6px;">Real In-Game Map Placement, Interactive Crop &amp; OBS Fit (Shortcut: M)</div>
+          ${renderMapCropWorkbenchHtml(mv)}
+        </div>
       </div>
       `;
     })()}
@@ -5434,6 +6565,7 @@ function renderBannersPanel() {
     el.querySelector('#mv-dim-val').textContent = `${pct}%`;
     commitChange({ reRender: false });
   });
+  wireMapCropWorkbench(el, renderBannersPanel);
 
   // Slot List Custom Scene (/overlay?mode=slotlist) controls
   const sl = workState.scenes.slotlist;
@@ -6838,6 +7970,7 @@ function renderScrimsPanel() {
     clearPendingReset();
     workState.match.number = Math.min(99, (Number(workState.match.number) || 1) + 1);
     workState.match.phase = 'LIVE';
+    resetMatchTimer(workState.match);
     scrimsUploadLabelDraft = `MATCH ${workState.match.number}`;
     scrimsReviewVerifiedMatch = 0;
     ov.layers.booyah = false;
@@ -7393,6 +8526,7 @@ function renderScrimsPanel() {
       ov.booyah.replaySeq = (Number(ov.booyah.replaySeq) || 0) + 1;
       ov.layers.booyah = true;
       workState.match.phase = 'FINISHED';
+      stopMatchTimer(workState.match);
       commitChange();
       toast(`BOOYAH! ${team.name}`, 'ok');
     });
@@ -7527,11 +8661,28 @@ document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k >= '0' && k <= '6' && workState) { setZonePhase(Number(k)); return; }
   if (k === 'p') pushStagedLive();
-  else if (k === 'b' && workState) { workState.overlay.activeScene = ''; workState.overlay.layers.booyah = !workState.overlay.layers.booyah; commitChange(); }
+  else if (k === 'b' && workState) {
+    workState.overlay.activeScene = '';
+    workState.overlay.layers.booyah = !workState.overlay.layers.booyah;
+    if (workState.overlay.layers.booyah) {
+      workState.match.phase = 'FINISHED';
+      stopMatchTimer(workState.match);
+    }
+    commitChange();
+  }
   else if (k === 's' && workState) { workState.overlay.activeScene = ''; workState.overlay.layers.standings = !workState.overlay.layers.standings; commitChange(); }
   else if (k === 't' && workState) { workState.overlay.activeScene = ''; workState.overlay.layers.topBar = !workState.overlay.layers.topBar; commitChange(); }
   else if (k === 'l' && workState) { workState.overlay.activeScene = ''; workState.overlay.layers.lowerThird = !workState.overlay.layers.lowerThird; commitChange(); }
-  else if (k === 'm' && workState) { applyPreset('scene:mapview'); }
+  else if (k === 'm' && workState) {
+    if (e.repeat) return;
+    if (workState.overlay.activeScene === 'mapview') {
+      applyPreset('hud');
+      toast('Map View OFF — Live HUD (M)', 'info');
+    } else {
+      applyPreset('scene:mapview');
+      toast('Map View ON (M)', 'ok');
+    }
+  }
   else if (k === 'c' && workState) {
     if (e.repeat) return;
     workState.overlay.layers.facecam = !workState.overlay.layers.facecam;
@@ -7553,6 +8704,10 @@ setInterval(() => {
   if (brbClk) brbClk.textContent = formatClock(currentBrbSecs(workState.overlay?.brb));
   const stClk = document.getElementById('sc-st-op-clock');
   if (stClk) stClk.textContent = formatClock(currentBrbSecs(workState.scenes?.starting));
+  if (activeTab === 'obs' || activeTab === 'banners') {
+    const activeWb = document.querySelector(`#panel-${activeTab} [data-mvc-root]`);
+    if (activeWb) applyPreviewSourceToStage(activeWb, getActiveMapPreviewSource());
+  }
 }, 500);
 
 // WebSocket Listeners
@@ -7574,23 +8729,23 @@ sync.on('clients', ({ counts, undoDepth }) => {
 function renderRtcPeersCard() {
   const card = document.getElementById('rtc-peers-card');
   if (!card) return;
-  const allInOneUrl = `${window.location.origin}/overlay`;
+  const casterJoinUrl = `${window.location.origin}/overlay?join=1`;
   const slotLabels = {
-    casterA: 'Caster A · Solo / Duo / Map / Table / Facecam',
-    casterB: 'Caster B · Duo / Map / Table / Facecam',
-    facecam: 'Facecam · Dedicated Gameplay Corner',
-    map: 'Live Map · Screen Share',
+    casterA: 'Caster A · Solo / Duo Left / Map / Table / Facecam',
+    casterB: 'Caster B · Duo Right / Map / Table / Facecam',
+    facecam: 'Facecam · Gameplay Corner / Solo Map',
+    map: 'Live Map · Production Feed',
     backstage: 'Backstage · Standby',
   };
   const gsOn = Boolean(workState?.overlay?.casterGreenScreen);
   card.innerHTML = `
     <div class="card-title">
-      <span>Live Casters &amp; Map Feeds <span class="meta">${rtcPeers.length} connected</span></span>
+      <span>Live Casters &amp; Production Map Feed <span class="meta">${rtcPeers.length} connected</span></span>
       <button class="btn btn-sm ${gsOn ? 'btn-live' : ''}" data-toggle-caster-gs="1" type="button">${gsOn ? 'Green Screen: ON' : 'Green Screen: OFF'}</button>
     </div>
     ${rtcPeers.length === 0 ? `
       <div style="padding:12px 14px;border:1px dashed var(--ui-border-strong);border-radius:10px;font-size:12.5px;color:var(--ui-text-secondary);">
-        No live cameras or map shares connected yet. Send <code>${escapeHtml(allInOneUrl)}</code> to a caster or observer — once they click <strong>Join as Caster / Share Map</strong> and go live, you can assign their slot, mute them, or move them backstage right here.
+        No live casters connected yet. Send <code>${escapeHtml(casterJoinUrl)}</code> to casters — they only join with <strong>Camera &amp; Mic</strong> (no Share Map option). Production controls the map right below via <strong>Broadcast Map Live</strong> or OBS Studio.
       </div>
     ` : rtcPeers.map((p) => `
       <div class="url-row" style="align-items:center;gap:10px;">
@@ -7598,7 +8753,7 @@ function renderRtcPeersCard() {
           <div class="url-name" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span>${escapeHtml(p.name || 'Caster')}</span>
             <span style="font-size:11px;padding:2px 7px;border-radius:999px;background:${p.slot === 'backstage' ? 'rgba(148,163,184,0.18)' : 'rgba(52,211,153,0.18)'};color:${p.slot === 'backstage' ? '#cbd5e1' : '#6ee7b7'};">${escapeHtml(p.slot === 'backstage' ? 'Standby' : 'On Slot')}</span>
-            <span style="font-size:11px;color:var(--ui-text-muted);">${p.kind === 'screen' ? 'Screen Share' : (p.video === false ? 'Cam Off' : 'Cam On')} · ${p.kind === 'screen' ? 'No Audio' : (p.mutedByOperator ? 'Muted by You' : (p.audio ? 'Mic On' : 'Mic Off'))}</span>
+            <span style="font-size:11px;color:var(--ui-text-muted);">${p.kind === 'screen' ? 'Production Map' : (p.video === false ? 'Cam Off' : 'Cam On')} · ${p.kind === 'screen' ? 'No Audio' : (p.mutedByOperator ? 'Muted by You' : (p.audio ? 'Mic On' : 'Mic Off'))}</span>
           </div>
         </div>
         <div class="url-btns" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
@@ -7635,6 +8790,75 @@ function renderRtcPeersCard() {
 sync.on('rtcPeers', ({ peers }) => {
   rtcPeers = Array.isArray(peers) ? peers : [];
   if (activeTab === 'obs') renderRtcPeersCard();
+  syncMvStatusBadges(document);
+});
+
+sync.on('rtcRequestOffer', async ({ fromId }) => {
+  if (!mvMapBroadcastLive || !mvLocalPreviewStream || !fromId || fromId === sync.clientId) return;
+  closeMvPubPc(fromId);
+  const pc = new RTCPeerConnection(MV_RTC_CONFIG);
+  mvPubPcs.set(fromId, pc);
+  for (const track of mvLocalPreviewStream.getTracks()) {
+    pc.addTrack(track, mvLocalPreviewStream);
+  }
+  pc.onicecandidate = (ev) => {
+    if (ev.candidate) {
+      sync.sendRaw({ type: 'rtc_ice', targetId: fromId, candidate: ev.candidate });
+    }
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      closeMvPubPc(fromId);
+    }
+  };
+  try {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    sync.sendRaw({ type: 'rtc_offer', targetId: fromId, sdp: pc.localDescription });
+  } catch (err) {
+    console.warn('[operator:map-rtc] offer failed:', err?.message || err);
+    closeMvPubPc(fromId);
+  }
+});
+
+sync.on('rtcAnswer', async ({ fromId, sdp }) => {
+  const pc = mvPubPcs.get(fromId);
+  if (!pc || !sdp) return;
+  try {
+    await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    const queued = mvPubPendingIce.get(fromId) || [];
+    for (const c of queued) {
+      try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch {}
+    }
+    mvPubPendingIce.delete(fromId);
+  } catch (err) {
+    console.warn('[operator:map-rtc] answer failed:', err?.message || err);
+  }
+});
+
+sync.on('rtcIce', async ({ fromId, candidate }) => {
+  if (!fromId || !candidate) return;
+  const pc = mvPubPcs.get(fromId);
+  if (!pc) return;
+  if (pc.remoteDescription) {
+    try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch {}
+  } else {
+    if (!mvPubPendingIce.has(fromId)) mvPubPendingIce.set(fromId, []);
+    mvPubPendingIce.get(fromId).push(candidate);
+  }
+});
+
+sync.on('rtcKicked', () => {
+  if (mvMapBroadcastLive) {
+    stopOperatorMapBroadcast({ notifyServer: false });
+    syncMvStatusBadges(document);
+  }
+});
+
+window.addEventListener('beforeunload', () => {
+  if (mvMapBroadcastLive) {
+    stopOperatorMapBroadcast({ notifyServer: true });
+  }
 });
 
 document.addEventListener('click', (e) => {
